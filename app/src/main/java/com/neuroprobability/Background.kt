@@ -22,12 +22,13 @@ object SyncStore {
     @Volatile var historyForegroundBusy=false
     // Accessed only from main looper. Heavy validation runs outside it.
     private val validating=mutableSetOf<Game>()
+    fun hasValidation()=validating.isNotEmpty()
     fun archiveFile(c:Context,g:Game)=AtomicFile(File(c.filesDir,"draws-${g.name}.csv"))
     fun labFile(c:Context,g:Game)=AtomicFile(File(c.filesDir,"lab-live-${g.name}.bin"))
     fun readArchive(c:Context,g:Game):Archive{val a=Archive(g);try{archiveFile(c,g).openRead().bufferedReader().use{a.merge(a.parse(it.readText()))}}catch(_:java.io.FileNotFoundException){};return a}
     fun readLive(c:Context,g:Game):Lab=try{labFile(c,g).openRead().use{Lab.restore(g,it)}}catch(_:java.io.FileNotFoundException){Lab(g)}
     fun write(f:AtomicFile,block:(java.io.OutputStream)->Unit){val out=f.startWrite();try{block(out);f.finishWrite(out)}catch(e:Exception){f.failWrite(out);throw e}}
-    fun saveLive(c:Context,l:Lab)=write(labFile(c,l.game)){l.save(it)}
+    fun saveLive(c:Context,l:Lab){write(labFile(c,l.game)){l.save(it)};ExternalVault.request(c)}
     fun expandIfReady(c:Context,l:Lab){if(l.target!=null||l.engine.pending)return;val desired=c.getSharedPreferences("updates",Context.MODE_PRIVATE).getInt("desired-${l.game}",9).coerceIn(9,81);if(l.engine.agents.size<desired){while(l.engine.agents.size<desired)l.engine.expand();saveLive(c,l);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().remove("rollbackFile-${l.game}").putInt("evolutionRound-${l.game}",l.engine.round).apply()}}
     fun generations(c:Context,g:Game,kind:String):List<File>{
         require(kind=="live"||kind=="history")
@@ -78,11 +79,11 @@ object SyncStore {
                 prefs.edit().putInt(key,round).putInt("desired-$g",current.engine.agents.size).putString("evolutionStatus-$g",r.reason+if(r.accepted)" · scoruri generație nouă de la zero" else "").apply()
                 prepare(context,current,currentArchive)
             }catch(e:Exception){prefs.edit().putString("evolutionStatus-$g","Validare: ${e.message}").apply()}
-            finally{stateChanged?.invoke(g)}
+            finally{ExternalVault.request(context);stateChanged?.invoke(g)}
         }}.start();return true
     }
     fun prepare(c:Context,l:Lab,a:Archive){if(l.game in validating)return;expandIfReady(c,l);if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
-    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply()}
+    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply();ExternalVault.request(c)}
 }
 class BackgroundSync:JobService(){
     @Volatile private var generation=0
@@ -140,7 +141,7 @@ class HistorySync:JobService(){
                     }catch(e:Exception){statuses[g]="Salvare fundal: ${e.message}"}
                     for((g,status) in statuses)prefs.edit().putString("history-bg-$g",status).apply()
                 }
-                jobFinished(params,false)
+                ExternalVault.request(this);jobFinished(params,false)
             }
         }.start();return true
     }
