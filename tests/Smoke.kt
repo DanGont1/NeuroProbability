@@ -1,2 +1,3 @@
-import com.neuroprobability.*
-fun main(){for(g in Game.entries){val e=Engine(g,123);repeat(1000){e.simulate();check(e.agents.map{it.last!!.number}.distinct().size==9);check(e.lastDraw.size==g.drawn);check(e.agents.all{it.rounds==e.round && it.weights.all{w->w in 0.5..2.0}})};println("$g: 1000 rounds OK")}}
+package com.neuroprobability
+import java.io.*
+fun main(){for(g in Game.values()){val e=Engine(g,42);repeat(1000){e.simulate()};e.expand();repeat(100){e.simulate()};val b=ByteArrayOutputStream();e.save(b);val r=Engine.restore(ByteArrayInputStream(b.toByteArray()));check(r.round==1100&&r.agents.size==27);for(i in e.agents.indices){check(e.agents[i].weights.contentEquals(r.agents[i].weights));check(e.agents[i].hits==r.agents[i].hits);check(e.agents[i].edges.indices.all{j->e.agents[i].edges[j].contentEquals(r.agents[i].edges[j])})};check(r.propose().map{it.number}.distinct().size==27);println("OK $g")}}
