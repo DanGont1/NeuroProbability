@@ -7,6 +7,7 @@ import java.io.*
 enum class Game(val size:Int,val drawn:Int) { LOTTO(49,6), EURO(50,5) }
 data class Decision(val number:Int,val path:List<Int>):Serializable
 class Agent(val id:Int, val size:Int, private val rng:Random) {
+    var stableId: String = java.util.UUID.randomUUID().toString(); internal set
     val weights = DoubleArray(size){1.0}
     val edges = Array(size){DoubleArray(size){1.0}}
     val strategy=DoubleArray(8){rng.nextDouble(-0.15,0.15)}
@@ -15,6 +16,11 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
     var rounds=0; private set
     var last:Decision?=null; private set
     val rate get() = if(rounds==0) 0.0 else hits.toDouble()/rounds
+    private val recent = mutableListOf<Boolean>()
+    fun window(n:Int):Pair<Int,Int>{require(n>0);val values=recent.takeLast(n);return values.count{it} to values.size}
+    fun learningGain():Double{val (shortHits,shortN)=window(25);val (mediumHits,mediumN)=window(100);if(shortN<25||mediumN<50)return 1.0;return (1.0+2.0*(mediumHits.toDouble()/mediumN-shortHits.toDouble()/shortN)).coerceIn(0.75,1.25)}
+    internal fun saveRecent(out:DataOutputStream){out.writeInt(recent.size);recent.forEach{out.writeBoolean(it)}}
+    internal fun loadRecent(input:DataInputStream){val n=input.readInt();require(n in 0..minOf(100,rounds));recent.clear();repeat(n){recent.add(input.readBoolean())};require(recent.count{it}<=hits&&recent.count{!it}<=rounds-hits)}
     fun select(excluded:Set<Int>, shared:DoubleArray, profile:Array<DoubleArray>?=null):Decision {
         features=profile
         val available=(0 until size).filter{it+1 !in excluded}
@@ -54,10 +60,10 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
     fun learn(draw:Set<Int>) {
         val d=last ?: error("No decision")
         val hit=d.number in draw
-        rounds++; if(hit) hits++
-        features?.get(d.number-1)?.let{f->for(i in strategy.indices)strategy[i]=(strategy[i]*0.999+0.025*((if(hit)1.0 else 0.0)-draw.size.toDouble()/size)*f[i]).coerceIn(-0.8,0.8)}
+        val gain=learningGain();rounds++; if(hit) hits++;recent.add(hit);if(recent.size>100)recent.removeAt(0)
+        features?.get(d.number-1)?.let{f->for(i in strategy.indices)strategy[i]=(strategy[i]*0.999+0.025*gain*((if(hit)1.0 else 0.0)-draw.size.toDouble()/size)*f[i]).coerceIn(-0.8,0.8)}
         features=null
-        val delta=(if(hit) 0.10 else -0.025)/sqrt(1.0+rounds/100.0)
+        val delta=(if(hit) 0.10 else -0.025)*gain/sqrt(1.0+rounds/100.0)
         for(i in weights.indices) weights[i]=1+(weights[i]-1)*0.995
         weights[d.number-1]=(weights[d.number-1]+delta).coerceIn(0.5,2.0)
         for((a,b) in d.path.zipWithNext().distinct()) edges[a-1][b-1]=(edges[a-1][b-1]+delta).coerceIn(0.5,2.0)
@@ -71,8 +77,8 @@ class Engine(val game:Game, seed:Int=Random.nextInt()) {
     /** New generation inherits validated parameters, not historical success counters. */
     fun installValidated(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&Research.health(trained).isEmpty());val replacement=trained.agents.mapIndexed{i,parent->Agent(i+1,game.size,Random(rng.nextInt())).also{it.adopt(parent)}};agents.clear();agents.addAll(replacement)}
     fun adopt(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&round==0);while(agents.size<trained.agents.size)expand();require(agents.size==trained.agents.size);agents.zip(trained.agents).forEach{(a,b)->a.adopt(b)}}
-    fun save(out:OutputStream){DataOutputStream(out).apply{writeInt(6);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};writeBoolean(pending);flush()}}
-    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt().also{require(it>=0)};e.lastDraw=List(input.readInt().also{require(it==0||it==e.game.drawn)}){input.readInt().also{require(it in 1..e.game.size)}}.toSet();require(e.lastDraw.isEmpty()||e.lastDraw.size==e.game.drawn);val count=input.readInt();require(count in listOf(9,27,81));while(e.agents.size<count)e.expand();e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();require(Research.health(e).isEmpty()){ "Memorie invalidă" };return e}}
+    fun save(out:OutputStream){DataOutputStream(out).apply{writeInt(8);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};writeBoolean(pending);agents.forEach{writeUTF(it.stableId);it.saveRecent(this)};flush()}}
+    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6||version==7||version==8);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt().also{require(it>=0)};e.lastDraw=List(input.readInt().also{require(it==0||it==e.game.drawn)}){input.readInt().also{require(it in 1..e.game.size)}}.toSet();require(e.lastDraw.isEmpty()||e.lastDraw.size==e.game.drawn);val count=input.readInt();require(count in listOf(9,27,81));while(e.agents.size<count)e.expand();e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();if(version>=7){e.agents.forEach{it.stableId=java.util.UUID.fromString(input.readUTF()).toString();if(version>=8)it.loadRecent(input)};require(e.agents.map{it.stableId}.distinct().size==count)};require(Research.health(e).isEmpty()){ "Memorie invalidă" };return e}}
     var round=0; private set
     var lastDraw=emptySet<Int>(); private set
     var pending=false; private set

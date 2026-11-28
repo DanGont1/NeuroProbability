@@ -7,7 +7,7 @@ import org.json.JSONArray
 object JsonExport {
     private fun array(values:Iterable<Any?>)=JSONArray().also{a->values.forEach{a.put(it)}}
     private fun agent(a:Agent,offset:Int)=JSONObject().apply{
-        put("id",a.id);put("hits",a.hits);put("rounds",a.rounds);put("numberOffset",offset)
+        put("id",a.id);put("stableId",a.stableId);put("recent25",array(listOf(a.window(25).first,a.window(25).second)));put("recent100",array(listOf(a.window(100).first,a.window(100).second)));put("hits",a.hits);put("rounds",a.rounds);put("numberOffset",offset)
         put("weights",array(a.weights.asIterable()));put("strategy",array(a.strategy.asIterable()))
         put("edges",array(a.edges.map{array(it.asIterable())}));put("path",array(a.last?.path?.map{it+offset}.orEmpty()))
     }

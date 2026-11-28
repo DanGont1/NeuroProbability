@@ -10,7 +10,12 @@ object EvolutionSandbox {
         val sample=rows.takeLast(400);val warm=sample.size-120
         fun fresh(n:Int):Engine=Engine(game,seed).also{while(it.agents.size<n)it.expand()}
         val baseline=fresh(currentSize);val challenger=fresh(candidateSize)
-        if(currentSize==candidateSize)challenger.agents.forEachIndexed{i,a->a.strategy[i%a.strategy.size]=(a.strategy[i%a.strategy.size]+if(i%2==0)0.2 else -0.2).coerceIn(-0.8,0.8)}
+        // Experimental specialization: distinct factor/sign families compete against an unchanged control.
+        challenger.agents.forEachIndexed{i,a->
+            val factor=i%a.strategy.size
+            val sign=if((i/a.strategy.size)%2==0)1.0 else -1.0
+            a.strategy[factor]=(a.strategy[factor]+sign*0.2).coerceIn(-0.8,0.8)
+        }
         val differences=mutableListOf<Double>()
         for(i in sample.indices){
             if(cancel())return Result(currentSize,candidateSize,0.0,0.0,false,null,"Validare întreruptă; nicio modificare")
