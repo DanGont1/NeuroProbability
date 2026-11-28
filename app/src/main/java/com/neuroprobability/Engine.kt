@@ -34,13 +34,14 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
         out.writeInt(hits);out.writeInt(rounds)
         weights.forEach{out.writeDouble(it)}; edges.forEach{row->row.forEach{out.writeDouble(it)}}
         val path=last?.path.orEmpty();out.writeInt(path.size);path.forEach{out.writeInt(it)}
+        out.writeBoolean(features!=null);features?.forEach{row->row.forEach{out.writeDouble(it)}}
     }
     internal fun load(input:DataInputStream,version:Int) {
         if(version>=5)for(i in strategy.indices)strategy[i]=input.readDouble()
         hits=input.readInt();rounds=input.readInt()
         for(i in weights.indices) weights[i]=input.readDouble()
         for(row in edges) for(i in row.indices) row[i]=input.readDouble()
-        val path=List(input.readInt()){input.readInt()};last=path.lastOrNull()?.let{Decision(it,path)}
+        val path=List(input.readInt()){input.readInt()};last=path.lastOrNull()?.let{Decision(it,path)};if(version>=6 && input.readBoolean())features=Array(size){DoubleArray(8){input.readDouble()}}
     }
     fun learn(draw:Set<Int>) {
         val d=last ?: error("No decision")
@@ -58,8 +59,8 @@ class Engine(val game:Game, seed:Int=Random.nextInt()) {
     private val rng=Random(seed)
     val agents=MutableList(9){Agent(it+1,game.size,Random(rng.nextInt()))}
     fun expand(){check(!pending); if(agents.size!=9)return; val parents=agents.toList(); repeat(18){i-> val parent=parents[i%9]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};for(k in child.strategy.indices)child.strategy[k]=(parent.strategy[k]*0.5+child.strategy[k]*0.5);agents.add(child)}}
-    fun save(out:OutputStream){check(!pending);DataOutputStream(out).apply{writeInt(5);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};flush()}}
-    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt();e.lastDraw=List(input.readInt()){input.readInt()}.toSet();val count=input.readInt();require(count==9||count==27);if(count==27)e.expand();e.agents.forEach{it.load(input,version)};return e}}
+    fun save(out:OutputStream){DataOutputStream(out).apply{writeInt(6);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};writeBoolean(pending);flush()}}
+    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt();e.lastDraw=List(input.readInt()){input.readInt()}.toSet();val count=input.readInt();require(count==9||count==27);if(count==27)e.expand();e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();return e}}
     var round=0; private set
     var lastDraw=emptySet<Int>(); private set
     var pending=false; private set
