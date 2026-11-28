@@ -2,9 +2,10 @@ package com.neuroprobability
 
 import kotlin.random.Random
 import kotlin.math.*
+import java.io.*
 
 enum class Game(val size:Int,val drawn:Int) { LOTTO(49,6), EURO(50,5) }
-data class Decision(val number:Int,val path:List<Int>)
+data class Decision(val number:Int,val path:List<Int>):Serializable
 class Agent(val id:Int, val size:Int, private val rng:Random) {
     val weights = DoubleArray(size){1.0}
     val edges = Array(size){DoubleArray(size){1.0}}
@@ -25,19 +26,33 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
         }
         return Decision(node+1,path).also{last=it}
     }
+    internal fun save(out:DataOutputStream) {
+        out.writeInt(hits);out.writeInt(rounds)
+        weights.forEach{out.writeDouble(it)}; edges.forEach{row->row.forEach{out.writeDouble(it)}}
+        val path=last?.path.orEmpty();out.writeInt(path.size);path.forEach{out.writeInt(it)}
+    }
+    internal fun load(input:DataInputStream) {
+        hits=input.readInt();rounds=input.readInt()
+        for(i in weights.indices) weights[i]=input.readDouble()
+        for(row in edges) for(i in row.indices) row[i]=input.readDouble()
+        val path=List(input.readInt()){input.readInt()};last=path.lastOrNull()?.let{Decision(it,path)}
+    }
     fun learn(draw:Set<Int>) {
         val d=last ?: error("No decision")
         val hit=d.number in draw
         rounds++; if(hit) hits++
-        val delta=if(hit) 0.10 else -0.025
+        val delta=(if(hit) 0.10 else -0.025)/sqrt(1.0+rounds/100.0)
         for(i in weights.indices) weights[i]=1+(weights[i]-1)*0.995
         weights[d.number-1]=(weights[d.number-1]+delta).coerceIn(0.5,2.0)
-        for((a,b) in d.path.zipWithNext()) edges[a-1][b-1]=(edges[a-1][b-1]+delta).coerceIn(0.5,2.0)
+        for((a,b) in d.path.zipWithNext().distinct()) edges[a-1][b-1]=(edges[a-1][b-1]+delta).coerceIn(0.5,2.0)
     }
 }
 class Engine(val game:Game, seed:Int=Random.nextInt()) {
     private val rng=Random(seed)
-    val agents=List(9){Agent(it+1,game.size,Random(rng.nextInt()))}
+    val agents=MutableList(9){Agent(it+1,game.size,Random(rng.nextInt()))}
+    fun expand(){check(!pending); if(agents.size!=9)return; val parents=agents.toList(); repeat(18){i-> val parent=parents[i%9]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};agents.add(child)}}
+    fun save(out:OutputStream){check(!pending);DataOutputStream(out).apply{writeInt(2);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};flush()}}
+    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);require(input.readInt()==2);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt();e.lastDraw=List(input.readInt()){input.readInt()}.toSet();val count=input.readInt();require(count==9||count==27);if(count==27)e.expand();e.agents.forEach{it.load(input)};return e}}
     var round=0; private set
     var lastDraw=emptySet<Int>(); private set
     var pending=false; private set
