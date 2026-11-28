@@ -4,9 +4,10 @@ import java.time.LocalDate
 import kotlin.random.Random
 
 // Independent experiment for the auxiliary number pool. No shared weights with main agents.
-class ExtraPool(val game:Game) {
+class ExtraPool(val game:Game, seed:Int=Random.nextInt()) {
+    private val rng=Random(seed)
     val size=if(game==Game.EURO)12 else 10
-    val agents=List(if(game==Game.EURO)2 else 1){Agent(it+1,size,Random(Random.nextInt()))}
+    val agents=List(if(game==Game.EURO)2 else 1){Agent(it+1,size,Random(rng.nextInt()))}
     fun propose(prior:List<Draw>){val rows=prior.filter{eligible(it)}.map{d->if(game==Game.LOTTO)d.extra.map{it+1}.toSet() else d.extra};val profile=NumberProfile(size,agents.size,rows).matrix();val used=mutableSetOf<Int>();agents.forEach{used.add(it.select(used,DoubleArray(size){1.0},profile).number)}}
     fun adopt(trained:ExtraPool){require(game==trained.game&&agents.all{it.rounds==0});agents.zip(trained.agents).forEach{(a,b)->a.adopt(b)}}
     fun evaluate(values:Set<Int>){val encoded=if(game==Game.LOTTO)values.map{it+1}.toSet()else values;agents.forEach{it.learn(encoded)}}
