@@ -29,6 +29,13 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
         }
         return Decision(node+1,path).also{last=it}
     }
+    fun decisionTrace():String {
+        val d=last ?: return "—"
+        val f=features?.get(d.number-1)
+        val contributions=f?.indices?.map{strategy[it]*f[it]}.orEmpty()
+        fun values(v:Iterable<Double>)=v.joinToString(","){(round(it*1000.0)/1000.0).toString()}
+        return "număr intern=${d.number}; traseu=${d.path.joinToString("→")}; pondere=${values(listOf(weights[d.number-1]))}; strategie=${values(strategy.asIterable())}; caracteristici=${values(f?.asIterable() ?: emptyList())}; contribuții=${values(contributions)}"
+    }
     fun adopt(parent:Agent){require(size==parent.size);parent.weights.copyInto(weights);for(i in edges.indices)parent.edges[i].copyInto(edges[i]);parent.strategy.copyInto(strategy)}
     internal fun save(out:DataOutputStream) {
         strategy.forEach{out.writeDouble(it)}
@@ -60,6 +67,7 @@ class Engine(val game:Game, seed:Int=Random.nextInt()) {
     private val rng=Random(seed)
     val agents=MutableList(9){Agent(it+1,game.size,Random(rng.nextInt()))}
     fun expand(){check(!pending); if(agents.size>=81)return; val parents=agents.toList(); repeat(parents.size*2){i-> val parent=parents[i%parents.size]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};for(k in child.strategy.indices)child.strategy[k]=(parent.strategy[k]*0.5+child.strategy[k]*0.5);agents.add(child)}}
+    fun contract(){check(!pending);if(agents.size>9){val keep=agents.size/3;agents.subList(keep,agents.size).clear()}}
     fun adopt(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&round==0);while(agents.size<trained.agents.size)expand();require(agents.size==trained.agents.size);agents.zip(trained.agents).forEach{(a,b)->a.adopt(b)}}
     fun save(out:OutputStream){DataOutputStream(out).apply{writeInt(6);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};writeBoolean(pending);flush()}}
     companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt().also{require(it>=0)};e.lastDraw=List(input.readInt().also{require(it==0||it==e.game.drawn)}){input.readInt().also{require(it in 1..e.game.size)}}.toSet();require(e.lastDraw.isEmpty()||e.lastDraw.size==e.game.drawn);val count=input.readInt();require(count in listOf(9,27,81));while(e.agents.size<count)e.expand();e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();require(Research.health(e).isEmpty()){ "Memorie invalidă" };return e}}

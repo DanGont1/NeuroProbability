@@ -24,8 +24,22 @@ object SyncStore {
     fun write(f:AtomicFile,block:(java.io.OutputStream)->Unit){val out=f.startWrite();try{block(out);f.finishWrite(out)}catch(e:Exception){f.failWrite(out);throw e}}
     fun saveLive(c:Context,l:Lab)=write(labFile(c,l.game)){l.save(it)}
     fun expandIfReady(c:Context,l:Lab){if(l.target!=null||l.engine.pending)return;val desired=c.getSharedPreferences("updates",Context.MODE_PRIVATE).getInt("desired-${l.game}",9).coerceIn(9,81);if(l.engine.agents.size<desired){while(l.engine.agents.size<desired)l.engine.expand();saveLive(c,l)}}
-    fun prepare(c:Context,l:Lab,a:Archive){expandIfReady(c,l);if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;l.prepare(date,a.draws);saveLive(c,l)}
-    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it))saveLive(c,l)};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply()}
+    fun evolve(c:Context,l:Lab){
+        val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE)
+        if(!prefs.getBoolean("evolution-${l.game}",false)||l.target!=null||l.engine.pending)return
+        val key="evolutionRound-${l.game}";val since=l.engine.round-prefs.getInt(key,0)
+        val review=EvolutionController.review(l.game,l.history,l.engine.agents.size,since)
+        prefs.edit().putString("evolutionStatus-${l.game}",review.reason).apply()
+        if(review.action==EvolutionController.Action.HOLD)return
+        // A recoverable snapshot of the generation before any structural change.
+        val f=AtomicFile(File(c.filesDir,"generation-${l.game}-${l.engine.round}.bin"));write(f){l.save(it)}
+        val old=l.engine.agents.size
+        if(review.action==EvolutionController.Action.EXPAND)l.engine.expand() else l.engine.contract()
+        saveLive(c,l)
+        prefs.edit().putInt(key,l.engine.round).putInt("desired-${l.game}",l.engine.agents.size).putString("evolutionStatus-${l.game}","${l.lastDate}: $old → ${l.engine.agents.size}; ${review.reason}").apply()
+    }
+    fun prepare(c:Context,l:Lab,a:Archive){expandIfReady(c,l);if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
+    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l);evolve(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply()}
 }
 class BackgroundSync:JobService(){
     @Volatile private var generation=0
