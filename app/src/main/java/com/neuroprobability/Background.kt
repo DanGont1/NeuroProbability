@@ -70,7 +70,7 @@ object SyncStore {
         if(rows.size<240)return false
         val original=java.io.ByteArrayOutputStream().also{l.save(it)}.toByteArray();val signature=PortableState.digest(original)
         val round=l.engine.round;validating.add(g);prefs.edit().putString("evolutionStatus-$g","Validare izolată $size → $candidate în curs").apply()
-        Thread{val result=runCatching{EvolutionSandbox.validate(g,rows,size,candidate)};Handler(Looper.getMainLooper()).post{
+        Thread{val result=runCatching{NetworkReports.validate(context,g,rows,size,candidate)};Handler(Looper.getMainLooper()).post{
             validating.remove(g)
             try{val current=readLive(context,g);val currentArchive=readArchive(context,g);val signatureNow=PortableState.digest(java.io.ByteArrayOutputStream().also{current.save(it)}.toByteArray())
                 // A manual selection, import, newer archive or toggle invalidates the test.
@@ -82,8 +82,8 @@ object SyncStore {
             finally{ExternalVault.request(context);stateChanged?.invoke(g)}
         }}.start();return true
     }
-    fun prepare(c:Context,l:Lab,a:Archive){if(l.game in validating)return;expandIfReady(c,l);if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
-    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply();ExternalVault.request(c)}
+    fun prepare(c:Context,l:Lab,a:Archive){if(l.game in validating)return;expandIfReady(c,l);if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null||l.trainedUntil==null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
+    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);if(added>0&&!historyForegroundBusy&&g !in validating&&l.trainedUntil!=null)NetworkReports.request(c,g,a.draws,l.engine.agents.size);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply();ExternalVault.request(c)}
 }
 class BackgroundSync:JobService(){
     @Volatile private var generation=0
