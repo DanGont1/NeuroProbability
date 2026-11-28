@@ -9,16 +9,19 @@ data class Decision(val number:Int,val path:List<Int>):Serializable
 class Agent(val id:Int, val size:Int, private val rng:Random) {
     val weights = DoubleArray(size){1.0}
     val edges = Array(size){DoubleArray(size){1.0}}
+    val strategy=DoubleArray(8){rng.nextDouble(-0.15,0.15)}
+    private var features:Array<DoubleArray>?=null
     var hits=0; private set
     var rounds=0; private set
     var last:Decision?=null; private set
     val rate get() = if(rounds==0) 0.0 else hits.toDouble()/rounds
-    fun select(excluded:Set<Int>, shared:DoubleArray):Decision {
+    fun select(excluded:Set<Int>, shared:DoubleArray, profile:Array<DoubleArray>?=null):Decision {
+        features=profile
         val available=(0 until size).filter{it+1 !in excluded}
         var node=available.random(rng)
         val path=mutableListOf(node+1)
         repeat(5) {
-            val scores=available.map { n -> (0.25+weights[n]*0.75)*edges[node][n]*(0.85+0.15*shared[n]) }
+            val scores=available.map { n -> (0.25+weights[n]*0.75)*edges[node][n]*(0.85+0.15*shared[n])*exp((profile?.get(n)?.let{f->f.indices.sumOf{strategy[it]*f[it]}} ?: 0.0).coerceIn(-2.0,2.0)) }
             var ticket=rng.nextDouble()*scores.sum()
             var idx=scores.lastIndex
             for(i in scores.indices){ticket-=scores[i]; if(ticket<=0){idx=i;break}}
@@ -27,11 +30,13 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
         return Decision(node+1,path).also{last=it}
     }
     internal fun save(out:DataOutputStream) {
+        strategy.forEach{out.writeDouble(it)}
         out.writeInt(hits);out.writeInt(rounds)
         weights.forEach{out.writeDouble(it)}; edges.forEach{row->row.forEach{out.writeDouble(it)}}
         val path=last?.path.orEmpty();out.writeInt(path.size);path.forEach{out.writeInt(it)}
     }
-    internal fun load(input:DataInputStream) {
+    internal fun load(input:DataInputStream,version:Int) {
+        if(version>=5)for(i in strategy.indices)strategy[i]=input.readDouble()
         hits=input.readInt();rounds=input.readInt()
         for(i in weights.indices) weights[i]=input.readDouble()
         for(row in edges) for(i in row.indices) row[i]=input.readDouble()
@@ -41,6 +46,8 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
         val d=last ?: error("No decision")
         val hit=d.number in draw
         rounds++; if(hit) hits++
+        features?.get(d.number-1)?.let{f->for(i in strategy.indices)strategy[i]=(strategy[i]*0.999+0.025*((if(hit)1.0 else 0.0)-draw.size.toDouble()/size)*f[i]).coerceIn(-0.8,0.8)}
+        features=null
         val delta=(if(hit) 0.10 else -0.025)/sqrt(1.0+rounds/100.0)
         for(i in weights.indices) weights[i]=1+(weights[i]-1)*0.995
         weights[d.number-1]=(weights[d.number-1]+delta).coerceIn(0.5,2.0)
@@ -50,22 +57,22 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
 class Engine(val game:Game, seed:Int=Random.nextInt()) {
     private val rng=Random(seed)
     val agents=MutableList(9){Agent(it+1,game.size,Random(rng.nextInt()))}
-    fun expand(){check(!pending); if(agents.size!=9)return; val parents=agents.toList(); repeat(18){i-> val parent=parents[i%9]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};agents.add(child)}}
-    fun save(out:OutputStream){check(!pending);DataOutputStream(out).apply{writeInt(2);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};flush()}}
-    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);require(input.readInt()==2);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt();e.lastDraw=List(input.readInt()){input.readInt()}.toSet();val count=input.readInt();require(count==9||count==27);if(count==27)e.expand();e.agents.forEach{it.load(input)};return e}}
+    fun expand(){check(!pending); if(agents.size!=9)return; val parents=agents.toList(); repeat(18){i-> val parent=parents[i%9]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};for(k in child.strategy.indices)child.strategy[k]=(parent.strategy[k]*0.5+child.strategy[k]*0.5);agents.add(child)}}
+    fun save(out:OutputStream){check(!pending);DataOutputStream(out).apply{writeInt(5);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};flush()}}
+    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt();e.lastDraw=List(input.readInt()){input.readInt()}.toSet();val count=input.readInt();require(count==9||count==27);if(count==27)e.expand();e.agents.forEach{it.load(input,version)};return e}}
     var round=0; private set
     var lastDraw=emptySet<Int>(); private set
     var pending=false; private set
-    fun propose():List<Decision> {
+    fun propose(profile:Profile?=null):List<Decision> {
         check(!pending)
         val shared=DoubleArray(game.size){n->agents.map{it.weights[n]}.average()}
-        val used=mutableSetOf<Int>()
-        val decisions=agents.map{it.select(used,shared).also{d->used.add(d.number)}}
+        val matrix=profile?.matrix();val used=mutableSetOf<Int>()
+        val decisions=agents.map{it.select(used,shared,matrix).also{d->used.add(d.number)}}
         pending=true;return decisions
     }
     fun evaluate(draw:Set<Int>) {
         check(pending);require(draw.size==game.drawn && draw.all{it in 1..game.size})
-        agents.forEach{it.learn(draw)};lastDraw=draw.toSet();round++;pending=false
+        agents.forEach{it.learn(draw)};if(round%25==24){val best=agents.maxByOrNull{it.rate}!!;for(a in agents)if(a!==best && a.rate<best.rate)for(i in a.strategy.indices)a.strategy[i]=(a.strategy[i]*0.98+best.strategy[i]*0.02)};lastDraw=draw.toSet();round++;pending=false
     }
     fun simulate(){propose();evaluate((1..game.size).shuffled(rng).take(game.drawn).toSet())}
 }
