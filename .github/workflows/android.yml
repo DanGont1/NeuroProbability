@@ -1,14 +1,32 @@
 name: Android debug
 on: [push, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test Kotlin engine
+        run: |
+          set -euo pipefail
+          if ! command -v kotlinc >/dev/null; then
+            curl --fail --location --retry 2 -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.24/kotlin-compiler-1.9.24.zip
+            unzip -q /tmp/kotlin.zip -d /tmp/kotlin
+            export PATH="/tmp/kotlin/kotlinc/bin:$PATH"
+          fi
+          kotlinc -version
+          src=app/src/main/java/com/neuroprobability
+          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison}.kt tests/*.kt -d /tmp/neuro-tests.jar
+          for file in tests/*.kt; do
+            name=$(basename "$file" .kt)
+            kotlin -classpath /tmp/neuro-tests.jar "com.neuroprobability.${name}Kt"
+          done
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

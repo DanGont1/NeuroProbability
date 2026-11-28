@@ -1,0 +1,74 @@
+name: Android signed release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Test Kotlin engine
+        run: |
+          set -euo pipefail
+          if ! command -v kotlinc >/dev/null; then
+            curl --fail --location --retry 2 -o /tmp/kotlin.zip https://github.com/JetBrains/kotlin/releases/download/v1.9.24/kotlin-compiler-1.9.24.zip
+            unzip -q /tmp/kotlin.zip -d /tmp/kotlin
+            export PATH="/tmp/kotlin/kotlinc/bin:$PATH"
+          fi
+          kotlinc -version
+          src=app/src/main/java/com/neuroprobability
+          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison}.kt tests/*.kt -d /tmp/neuro-tests.jar
+          for file in tests/*.kt; do
+            name=$(basename "$file" .kt)
+            kotlin -classpath /tmp/neuro-tests.jar "com.neuroprobability.${name}Kt"
+          done
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile unsigned release
+        run: gradle :app:assembleRelease
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          NP_KEYSTORE_BASE64: ${{ secrets.NP_KEYSTORE_BASE64 }}
+          NP_STORE_PASSWORD: ${{ secrets.NP_STORE_PASSWORD }}
+          NP_KEY_ALIAS: ${{ secrets.NP_KEY_ALIAS }}
+          NP_KEY_PASSWORD: ${{ secrets.NP_KEY_PASSWORD }}
+          NP_CERT_SHA256: ${{ vars.NP_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${NP_KEYSTORE_BASE64:?Missing NP_KEYSTORE_BASE64}"
+          : "${NP_STORE_PASSWORD:?Missing NP_STORE_PASSWORD}"
+          : "${NP_KEY_ALIAS:?Missing NP_KEY_ALIAS}"
+          : "${NP_KEY_PASSWORD:?Missing NP_KEY_PASSWORD}"
+          umask 077
+          keyfile=$(mktemp "$RUNNER_TEMP/np-key.XXXXXX")
+          aligned=$(mktemp "$RUNNER_TEMP/np-aligned.XXXXXX")
+          trap 'rm -f "$keyfile" "$aligned"' EXIT
+          printf '%s' "$NP_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          test -x "$tools/apksigner"
+          test -x "$tools/zipalign"
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk"
+          mkdir -p signed-output
+          "$tools/zipalign" -f -p 4 "$apk" "$aligned"
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "$NP_KEY_ALIAS" --ks-pass env:NP_STORE_PASSWORD --key-pass env:NP_KEY_PASSWORD --out signed-output/NeuroProbability-release.apk "$aligned"
+          "$tools/apksigner" verify --verbose --print-certs signed-output/NeuroProbability-release.apk > signed-output/CERTIFICAT.txt
+          actual=$(sed -n "s/^Signer #1 certificate SHA-256 digest: //p" signed-output/CERTIFICAT.txt | head -n 1 | tr "[:upper:]" "[:lower:]")
+          expected=$(printf '%s' "$NP_CERT_SHA256" | tr -d ":[:space:]" | tr "[:upper:]" "[:lower:]")
+          test -n "$actual"
+          if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then echo "Certificate mismatch or missing NP_CERT_SHA256 repository variable" >&2; exit 1; fi
+          (cd signed-output && sha256sum NeuroProbability-release.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeuroProbability-signed-release
+          path: signed-output/
+          if-no-files-found: error
