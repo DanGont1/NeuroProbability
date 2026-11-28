@@ -17,6 +17,9 @@ import java.time.ZonedDateTime
 // File mutations run on the Android main looper, including JobService callbacks.
 object SyncStore {
     var foreground:((Game,List<Draw>)->Unit)?=null
+    var stateChanged:((Game)->Unit)?=null
+    // Accessed only from main looper. Heavy validation runs outside it.
+    private val validating=mutableSetOf<Game>()
     fun archiveFile(c:Context,g:Game)=AtomicFile(File(c.filesDir,"draws-${g.name}.csv"))
     fun labFile(c:Context,g:Game)=AtomicFile(File(c.filesDir,"lab-live-${g.name}.bin"))
     fun readArchive(c:Context,g:Game):Archive{val a=Archive(g);try{archiveFile(c,g).openRead().bufferedReader().use{a.merge(a.parse(it.readText()))}}catch(_:java.io.FileNotFoundException){};return a}
@@ -24,22 +27,34 @@ object SyncStore {
     fun write(f:AtomicFile,block:(java.io.OutputStream)->Unit){val out=f.startWrite();try{block(out);f.finishWrite(out)}catch(e:Exception){f.failWrite(out);throw e}}
     fun saveLive(c:Context,l:Lab)=write(labFile(c,l.game)){l.save(it)}
     fun expandIfReady(c:Context,l:Lab){if(l.target!=null||l.engine.pending)return;val desired=c.getSharedPreferences("updates",Context.MODE_PRIVATE).getInt("desired-${l.game}",9).coerceIn(9,81);if(l.engine.agents.size<desired){while(l.engine.agents.size<desired)l.engine.expand();saveLive(c,l)}}
-    fun evolve(c:Context,l:Lab){
-        val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE)
-        if(!prefs.getBoolean("evolution-${l.game}",false)||l.target!=null||l.engine.pending)return
-        val key="evolutionRound-${l.game}";val since=l.engine.round-prefs.getInt(key,0)
-        val review=EvolutionController.review(l.game,l.history,l.engine.agents.size,since)
-        prefs.edit().putString("evolutionStatus-${l.game}",review.reason).apply()
-        if(review.action==EvolutionController.Action.HOLD)return
-        // A recoverable snapshot of the generation before any structural change.
-        val f=AtomicFile(File(c.filesDir,"generation-${l.game}-${l.engine.round}.bin"));write(f){l.save(it)}
-        val old=l.engine.agents.size
-        if(review.action==EvolutionController.Action.EXPAND)l.engine.expand() else l.engine.contract()
-        saveLive(c,l)
-        prefs.edit().putInt(key,l.engine.round).putInt("desired-${l.game}",l.engine.agents.size).putString("evolutionStatus-${l.game}","${l.lastDate}: $old → ${l.engine.agents.size}; ${review.reason}").apply()
+    fun evolve(c:Context,l:Lab):Boolean {
+        val g=l.game;val context=c.applicationContext;val prefs=context.getSharedPreferences("updates",Context.MODE_PRIVATE)
+        if(g in validating)return true
+        if(!prefs.getBoolean("evolution-$g",false)||l.target!=null||l.engine.pending)return false
+        val key="evolutionRound-$g";val since=l.engine.round-prefs.getInt(key,0)
+        if(since<100||l.history.size<100)return false
+        val size=l.engine.agents.size;val review=EvolutionController.review(g,l.history,size,since)
+        val sameGeneration=l.history.takeLast(100).all{row->Regex("A(\\d+):\\d+([✓×])").findAll(row.substringBefore('|')).count()==size}
+        if(!sameGeneration)return false
+        val candidate=when(review.action){EvolutionController.Action.EXPAND->minOf(81,size*3);EvolutionController.Action.CONTRACT->maxOf(9,size/3);else->size}
+        val archive=readArchive(context,g);val rows=archive.draws;val hash=Research.digest(rows)
+        if(rows.size<240)return false
+        val original=java.io.ByteArrayOutputStream().also{l.save(it)}.toByteArray();val signature=PortableState.digest(original)
+        val round=l.engine.round;validating.add(g);prefs.edit().putString("evolutionStatus-$g","Validare izolată $size → $candidate în curs").apply()
+        Thread{val result=runCatching{EvolutionSandbox.validate(g,rows,size,candidate)};Handler(Looper.getMainLooper()).post{
+            validating.remove(g)
+            try{val current=readLive(context,g);val currentArchive=readArchive(context,g);val signatureNow=PortableState.digest(java.io.ByteArrayOutputStream().also{current.save(it)}.toByteArray())
+                // A manual selection, import, newer archive or toggle invalidates the test.
+                if(signatureNow!=signature||Research.digest(currentArchive.draws)!=hash||!prefs.getBoolean("evolution-$g",false)){prefs.edit().putString("evolutionStatus-$g","Test abandonat: starea s-a schimbat").apply();return@post}
+                val r=result.getOrThrow();if(r.accepted&&r.model!=null){val snapshot=AtomicFile(File(context.filesDir,"generation-$g-$round-${System.currentTimeMillis()}.bin"));write(snapshot){it.write(original)};current.engine.installValidated(r.model);saveLive(context,current)}
+                prefs.edit().putInt(key,round).putInt("desired-$g",current.engine.agents.size).putString("evolutionStatus-$g",r.reason+if(r.accepted)" · scoruri generație nouă de la zero" else "").apply()
+                prepare(context,current,currentArchive)
+            }catch(e:Exception){prefs.edit().putString("evolutionStatus-$g","Validare: ${e.message}").apply()}
+            finally{stateChanged?.invoke(g)}
+        }}.start();return true
     }
-    fun prepare(c:Context,l:Lab,a:Archive){expandIfReady(c,l);if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
-    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l);evolve(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply()}
+    fun prepare(c:Context,l:Lab,a:Archive){if(l.game in validating)return;expandIfReady(c,l);if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
+    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply()}
 }
 class BackgroundSync:JobService(){
     @Volatile private var generation=0

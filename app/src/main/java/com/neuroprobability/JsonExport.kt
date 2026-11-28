@@ -11,10 +11,18 @@ object JsonExport {
         put("weights",array(a.weights.asIterable()));put("strategy",array(a.strategy.asIterable()))
         put("edges",array(a.edges.map{array(it.asIterable())}));put("path",array(a.last?.path?.map{it+offset}.orEmpty()))
     }
-    fun snapshot(game:Game,archive:Archive,simulation:Engine,simExtra:ExtraPool,history:Lab,live:Lab):String{
+    fun snapshot(game:Game,archive:Archive,simulation:Engine,simExtra:ExtraPool,history:Lab,live:Lab,simDraw:Set<Int>):String{
         fun mode(e:Engine,x:ExtraPool,l:Lab?)=JSONObject().apply{
             put("round",e.round);put("pending",e.pending);put("lastDraw",array(e.lastDraw.sorted()));put("main",array(e.agents.map{agent(it,0)}));put("extra",array(x.agents.map{agent(it,if(game==Game.LOTTO)-1 else 0)}));if(l!=null){put("lastDate",l.lastDate?.toString()?:JSONObject.NULL);put("target",l.target?.toString()?:JSONObject.NULL);put("history",array(l.history));put("decisionTraces",array(l.traces));put("pendingSets",array(l.pendingSets.map{array(it)}));put("setHistory",array(l.setHistory))}
         }
-        return JSONObject().apply{put("schema",1);put("game",game.name);put("createdAt",java.time.Instant.now().toString());put("archiveHash",Research.digest(archive.draws));put("draws",array(archive.draws.map{d->JSONObject().put("date",d.date.toString()).put("main",array(d.numbers.sorted())).put("extra",array(d.extra.sorted()))}));put("simulation",mode(simulation,simExtra,null));put("historical",mode(history.engine,history.extra,history));put("live",mode(live.engine,live.extra,live))}.toString(2)
+        return JSONObject().apply{put("schema",2);put("game",game.name);put("createdAt",java.time.Instant.now().toString());put("archiveHash",Research.digest(archive.draws));put("draws",array(archive.draws.map{d->JSONObject().put("date",d.date.toString()).put("main",array(d.numbers.sorted())).put("extra",array(d.extra.sorted()))}));put("simulation",mode(simulation,simExtra,null));put("historical",mode(history.engine,history.extra,history));put("live",mode(live.engine,live.extra,live));put("recovery",JSONObject().apply{PortableState.capture(game,archive,simulation,simExtra,simDraw,history,live).forEach{(name,entry)->put(name,JSONObject().put("sha256",entry.sha256).put("base64",java.util.Base64.getEncoder().encodeToString(entry.bytes)))}})}.toString()
+    }
+    fun restore(game:Game,raw:String):Map<String,ByteArray>{
+        val doc=JSONObject(raw);require(doc.getInt("schema")==2&&doc.getString("game")==game.name){"JSON incompatibil sau alt joc"}
+        val recovery=doc.getJSONObject("recovery");val names=recovery.keys().asSequence().toSet();require(names==PortableState.names(game))
+        val entries=names.associateWith{name->val obj=recovery.getJSONObject(name);PortableState.Entry(java.util.Base64.getDecoder().decode(obj.getString("base64")),obj.getString("sha256"))}
+        val result=PortableState.validate(game,entries)
+        val a=Archive(game);a.merge(a.parse(result.getValue("draws-${game.name}.csv").toString(Charsets.UTF_8)));require(Research.digest(a.draws)==doc.getString("archiveHash")){"Amprentă arhivă neconformă"}
+        return result
     }
 }
