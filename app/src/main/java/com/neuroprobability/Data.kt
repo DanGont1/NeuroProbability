@@ -42,3 +42,10 @@ class Profile(val game:Game,val history:List<Draw>){
     fun features(n:Int)=data.features(n)
     fun matrix()=data.matrix()
 }
+
+// Descriptive frequency categories; z-score against the theoretical marginal rate.
+fun temperature(hits:Int, rounds:Int, probability:Double):String {
+    if(rounds<=0 || probability<=0.0 || probability>=1.0)return "—"
+    val z=(hits-rounds*probability)/sqrt(rounds*probability*(1-probability))
+    return when {z>=2 -> "FIERBINTE";z>=1 -> "CALD";z<=-2 -> "FOARTE RECE";z<=-1 -> "RECE";else -> "NEUTRU"}
+}
