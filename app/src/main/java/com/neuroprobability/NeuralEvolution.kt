@@ -15,8 +15,9 @@ object NeuralEvolution {
     data class Metrics(val allHits:Int,val populationRate:Double,val pathDiversity:Double,val setDiversity:Double,val shadowHits:Int,val shadowDistance:Double,val trials:Int,val accepted:Int,val rejected:Int,val transferHits:Int,val transferDistance:Double,val correctionCompleted:Int,val transferChanged:Int) : java.io.Serializable
     data class Report(val game:Game,val contextStart:LocalDate,val contextEnd:LocalDate,val rounds:List<Round>,val agents:List<AgentView>,val limit:Int,val lastStats:String,val checkpoint:String="",val mode:String="",val synthetic:Boolean=false) : java.io.Serializable
     // Same information for every agent; 50 active draws, up to 100 for descriptive reference only.
-    private class Table(val game:Game,val prior:List<Draw>){
-        val active=prior.takeLast(50);val reference=prior.takeLast(100)
+    private class Table(val game:Game,val prior:List<Draw>,activeN:Int,referenceN:Int){
+        val active=prior.takeLast(activeN);val reference=prior.takeLast(referenceN)
+        val scale=50.0/activeN
         val size=game.size;val k=game.drawn;val extraSize=if(game==Game.EURO)12 else 10;val extraCount=if(game==Game.EURO)2 else 1
         val freq=IntArray(size+1);val recent=IntArray(size+1);val ref=IntArray(size+1);val gap=IntArray(size+1){active.size};val pair=Array(size+1){IntArray(size+1)};val triple=HashMap<Int,Int>();val aux=IntArray(extraSize+1)
         private fun key(a:Int,b:Int,c:Int):Int {val s=listOf(a,b,c).sorted();return (s[0]*64+s[1])*64+s[2]}
@@ -26,18 +27,21 @@ object NeuralEvolution {
         }
         fun summary():String {val cats=(1..size).groupBy{temperature(freq[it],active.size,k.toDouble()/size)};return cats.entries.joinToString("\n"){(s,v)->"$s: ${v.joinToString()}"}+"\nReferință: ${reference.size} extrageri · perechi și tripleți: ${active.size} extrageri"}
     }
-    private data class Transfer(val donor:Int,val edges:List<Triple<Int,Int,Double>>,var n:Int=0,var hits:Int=0,val dna:IntArray?=null,val extraDna:IntArray?=null,val nodes:List<Pair<Int,Double>> = emptyList(),var extraHits:Int=0)
+    private data class Transfer(val donor:Int,val edges:List<Triple<Int,Int,Double>>,var n:Int=0,var hits:Int=0,val dna:IntArray?=null,val extraDna:IntArray?=null,val nodes:List<Pair<Int,Double>> = emptyList(),var extraHits:Int=0,var screeningHits:Int=0,var screeningExtra:Int=0)
     private class Brain(val id:Int,val parents:List<Int>,val dna:IntArray,val extraDna:IntArray,val size:Int){
         val edges=Array(size+1){DoubleArray(size+1)};val weights=DoubleArray(size+1);var age=0;var credit=1000.0;var hits=0;var extraHits=0;var tickets=0;var trials=0;var adopted=0;var messages=0;var retired=false;var weakChecks=0;var path=emptyList<Int>();val recent=java.util.ArrayDeque<Double>();var suggestedMain:IntArray?=null;var suggestedExtra:IntArray?=null;var shadowMain=dna.copyOf();var shadowExtra=extraDna.copyOf();var shadowN=0;var shadowDiff=0;var shadowExtraDiff=0;var shadowDistance=0;var shadowExtraDistance=0
         var transfer:Transfer?=null;var validatedMain=0;var usefulTransfers=0
+        val coefficients=doubleArrayOf(0.15,0.12,0.05,0.05,0.10,0.05,1.0,1.0)
+        var profile:DoubleArray?=null;var profileN=0;var profileDelta=0;var profileScreen=0;var profileAccepted=0
         fun view()=AgentView(id,parents,age,credit,hits,extraHits,tickets,dna.toList(),extraDna.toList(),trials,adopted,messages,path,retired)
         fun snapshot():String=buildString {
             appendLine("A$id parents=${parents.joinToString()} age=$age credit=$credit hits=$hits extraHits=$extraHits tickets=$tickets trials=$trials adopted=$adopted messages=$messages weakChecks=$weakChecks validatedMain=$validatedMain usefulTransfers=$usefulTransfers")
             appendLine("dna=${dna.joinToString()} extra=${extraDna.joinToString()} recent=${recent.joinToString()} path=${path.joinToString()}")
+            appendLine("coefficients=${coefficients.joinToString()} profileAccepted=$profileAccepted profile=${profile?.joinToString()} profileN=$profileN profileDelta=$profileDelta profileScreen=$profileScreen")
             appendLine("weights=${weights.joinToString()}");edges.forEachIndexed{u,row->appendLine("edge[$u]=${row.joinToString()}")}
             appendLine("shadow=${shadowMain.joinToString()} extraShadow=${shadowExtra.joinToString()} n=$shadowN diff=$shadowDiff extraDiff=$shadowExtraDiff distance=$shadowDistance extraDistance=$shadowExtraDistance")
             appendLine("suggested=${suggestedMain?.joinToString()} suggestedExtra=${suggestedExtra?.joinToString()}")
-            transfer?.let{appendLine("pending donor=${it.donor} n=${it.n} hits=${it.hits} extraHits=${it.extraHits} dna=${it.dna?.joinToString()} extra=${it.extraDna?.joinToString()} edges=${it.edges} nodes=${it.nodes}")}
+            transfer?.let{appendLine("pending donor=${it.donor} n=${it.n} hits=${it.hits} extraHits=${it.extraHits} screen=${it.screeningHits}/${it.screeningExtra} dna=${it.dna?.joinToString()} extra=${it.extraDna?.joinToString()} edges=${it.edges} nodes=${it.nodes}")}
         }
         fun score(base:Double):Double {val n=recent.size;return (recent.sum()+5*base)/(n+5)}
     }
@@ -58,9 +62,9 @@ object NeuralEvolution {
             var triples=0.0;for(i in path.indices)for(j in i+1 until path.size)triples+=t.triples(path[i],path[j],n)
             val parity=if(path.count{it%2==n%2}>=((t.k+1)/2))0.18 else 0.0
             val edge=path.lastOrNull()?.let{b.edges[it][n]}?:0.0
-            0.15*frequency+0.12*recent+0.05*reference+0.05*min(4.0,t.gap[n]*base)+0.10*pairs+0.05*triples+edge+b.weights[n]-0.18*used[n]-parity+r.nextDouble(-0.9,0.9)
+            b.coefficients[0]*frequency+b.coefficients[1]*recent+b.coefficients[2]*reference+b.coefficients[3]*min(4.0,t.gap[n]*base)+b.coefficients[4]*(pairs*t.scale)+b.coefficients[5]*(triples*t.scale)+b.coefficients[6]*edge+b.coefficients[7]*b.weights[n]-0.18*used[n]-parity+r.nextDouble(-0.9,0.9)
         }!!;path.add(selected)}
-        val extra=(1..t.extraSize).map{it to (0.12*t.aux[it]+r.nextDouble(-1.0,1.0))}.sortedByDescending{it.second}.take(t.extraCount).map{if(t.game==Game.LOTTO)it.first-1 else it.first}.sorted()
+        val extra=(1..t.extraSize).map{it to (0.12*(t.aux[it]*t.scale)+r.nextDouble(-1.0,1.0))}.sortedByDescending{it.second}.take(t.extraCount).map{if(t.game==Game.LOTTO)it.first-1 else it.first}.sorted()
         return Ticket(path.sorted(),extra,path.toList())
     }
     private fun correct(t:Ticket,dna:IntArray,extraDna:IntArray,g:Game):Ticket{val m=shifted(t.main,dna,1,g.size);val x=shifted(t.extra,extraDna,if(g==Game.LOTTO)0 else 1,if(g==Game.LOTTO)9 else 12);return Ticket(m,x,t.path)}
@@ -76,16 +80,19 @@ object NeuralEvolution {
     private fun rawFive(t:Table,a:Brain,seed:Int):List<Ticket>{val rng=Random(seed);val used=IntArray(t.size+1);return List(5){baseTicket(t,a,rng,used).also{v->v.main.forEach{used[it]++}}}}
     private fun transferredRaw(t:Table,a:Brain,seed:Int,x:Transfer):List<Ticket>{val old=x.edges.map{(u,v,_)->a.edges[u][v]};val nodes=x.nodes.map{(u,_)->a.weights[u]};try{x.edges.forEach{(u,v,w)->a.edges[u][v]=(a.edges[u][v]+w).coerceIn(-0.6,0.6)};x.nodes.forEach{(u,w)->a.weights[u]=(a.weights[u]+w).coerceIn(-0.6,0.6)};return rawFive(t,a,seed)}finally{x.edges.forEachIndexed{i,(u,v,_)->a.edges[u][v]=old[i]};x.nodes.forEachIndexed{i,(u,_)->a.weights[u]=nodes[i]}}}
     private fun diversity(groups:List<Set<Int>>,width:Int):Double{if(groups.size<2)return 0.0;val freq=mutableMapOf<Int,Int>();groups.forEach{g->g.forEach{freq[it]=(freq[it]?:0)+1}};val common=freq.values.sumOf{it.toLong()*(it-1)/2};val pairs=groups.size.toLong()*(groups.size-1)/2;return (1-common.toDouble()/(pairs*width)).coerceIn(0.0,1.0)}
-    data class Rules(val label:String,val correction:Boolean=true,val communication:Boolean=true,val reproduction:Boolean=true,val councilEvery:Int=1,val retirement:Boolean=reproduction,val hypotheses:Boolean=false,val evidenceBirth:Boolean=false){init{require(councilEvery in 1..5)}}
-    val modes=listOf(Rules("M1 · Mapare",false,false,false,5),Rules("M2 · Calibrare",true,false,false,5),Rules("M3 · Comunicare",true,true,false,5),Rules("M4 · Complet / 5 runde",true,true,true,5),Rules("M5 · Complet / fiecare rundă",true,true,true,1),Rules("M6 · Ipoteze complete",hypotheses=true),Rules("M7 · Ipoteze + reproducere validată",hypotheses=true,evidenceBirth=true))
+    data class Rules(val label:String,val correction:Boolean=true,val communication:Boolean=true,val reproduction:Boolean=true,val councilEvery:Int=1,val retirement:Boolean=reproduction,val hypotheses:Boolean=false,val evidenceBirth:Boolean=false,val activeWindow:Int=50,val referenceWindow:Int=100,val confirmTransfer:Boolean=false,val adaptProfile:Boolean=false){init{require(councilEvery in 1..5);require(activeWindow in listOf(50,100)&&referenceWindow in listOf(50,100))}}
+    val modes=listOf(Rules("M1 · Mapare",false,false,false,5),Rules("M2 · Calibrare",true,false,false,5),Rules("M3 · Comunicare",true,true,false,5),Rules("M4 · Complet / 5 runde",true,true,true,5),Rules("M5 · Complet / fiecare rundă",true,true,true,1),Rules("M6 · Ipoteze complete",hypotheses=true),Rules("M7 · Ipoteze + reproducere validată",hypotheses=true,evidenceBirth=true),Rules("M8 · Ipoteze confirmate 5+10",hypotheses=true,confirmTransfer=true),Rules("M9 · Ponderi adaptive + confirmare",hypotheses=true,confirmTransfer=true,adaptProfile=true))
+    val windowModes=listOf(modes[5].copy(label="W1 · M6 50/50",referenceWindow=50),modes[5].copy(label="W2 · M6 50/100"),modes[5].copy(label="W3 · M6 100/100",activeWindow=100))
     fun run(game:Game,rows:List<Draw>,start:LocalDate,count:Int,limit:Int=5,seed:Int=2026,cancel:()->Boolean={false},progress:(Int,Int)->Unit={_,_->}):Report=runConfigured(game,rows,start,count,limit,seed,modes.last(),cancel,progress)
     fun runConfigured(game:Game,rows:List<Draw>,start:LocalDate,count:Int,limit:Int=5,seed:Int=2026,rules:Rules=modes.last(),cancel:()->Boolean={false},progress:(Int,Int)->Unit={_,_->}):Report{
         require(count in 1..500&&limit in 1..50);require(rows.zipWithNext().all{(a,b)->a.date<b.date});require(rows.all{it.numbers.size==game.drawn&&it.numbers.all{n->n in 1..game.size}})
-        val first=rows.indexOfFirst{it.date>=start};require(first>=50&&first+count<=rows.size){"Sunt necesare 50 extrageri anterioare și $count extrageri de test."}
+        val first=rows.indexOfFirst{it.date>=start};require(first>=rules.activeWindow&&first+count<=rows.size){"Sunt necesare ${rules.activeWindow} extrageri anterioare și $count extrageri de test."}
         val rng=Random(seed);val baseline=Random(seed xor 0x7f31);val base=game.drawn.toDouble()/game.size;val expected=game.drawn*base;val extraN=if(game==Game.LOTTO)1 else 2
         var nextId=1;val active=MutableList(10){Brain(nextId++,emptyList(),IntArray(game.drawn){rng.nextInt(-2,3)},IntArray(extraN){rng.nextInt(-2,3)},game.size)};val dead=mutableListOf<AgentView>();val reports=mutableListOf<Round>();var leaders=active.toList();var stats=""
-        for(i in first until first+count){check(!cancel()){"Test întrerupt"};val table=Table(game,rows.subList(max(0,i-100),i));stats=table.summary();val choices=linkedMapOf<Int,List<Ticket>>();val shadows=linkedMapOf<Int,List<Ticket>>();val raws=linkedMapOf<Int,List<Ticket>>();val transfers=linkedMapOf<Int,List<Ticket>>()
-            for(a in active){if(a.shadowN==0){a.shadowMain=a.suggestedMain?:mutate(a.dna,rng);a.shadowExtra=a.suggestedExtra?:mutate(a.extraDna,rng)};val localSeed=rng.nextInt();val raw=rawFive(table,a,localSeed);raws[a.id]=raw;choices[a.id]=raw.map{correct(it,a.dna,a.extraDna,game)};shadows[a.id]=raw.map{correct(it,a.shadowMain,a.shadowExtra,game)};a.transfer?.let{x->transfers[a.id]=transferredRaw(table,a,localSeed,x).map{correct(it,x.dna?:a.dna,x.extraDna?:a.extraDna,game)}}}
+        for(i in first until first+count){check(!cancel()){"Test întrerupt"};val table=Table(game,rows.subList(max(0,i-max(rules.activeWindow,rules.referenceWindow)),i),rules.activeWindow,rules.referenceWindow);stats=table.summary();val choices=linkedMapOf<Int,List<Ticket>>();val shadows=linkedMapOf<Int,List<Ticket>>();val raws=linkedMapOf<Int,List<Ticket>>();val transfers=linkedMapOf<Int,List<Ticket>>();val profiles=linkedMapOf<Int,List<Ticket>>()
+            for(a in active){if(a.shadowN==0){a.shadowMain=a.suggestedMain?:mutate(a.dna,rng);a.shadowExtra=a.suggestedExtra?:mutate(a.extraDna,rng)};val localSeed=rng.nextInt();val raw=rawFive(table,a,localSeed);raws[a.id]=raw;choices[a.id]=raw.map{correct(it,a.dna,a.extraDna,game)};shadows[a.id]=raw.map{correct(it,a.shadowMain,a.shadowExtra,game)};a.transfer?.let{x->transfers[a.id]=transferredRaw(table,a,localSeed,x).map{correct(it,x.dna?:a.dna,x.extraDna?:a.extraDna,game)}}
+                if(rules.adaptProfile){if(a.profile==null){val pr=Random(localSeed xor 0x54a1);a.profile=a.coefficients.copyOf().also{v->val j=pr.nextInt(v.size);v[j]=(v[j]+(if(pr.nextBoolean())1 else -1)*(if(j<6)0.10 else 0.25)).coerceIn(if(j<6)-0.5 else 0.0,if(j<6)0.5 else 2.0)}};val old=a.coefficients.copyOf();try{checkNotNull(a.profile).copyInto(a.coefficients);profiles[a.id]=rawFive(table,a,localSeed).map{correct(it,a.dna,a.extraDna,game)}}finally{old.copyInto(a.coefficients)}}
+            }
             val currentLeaders=leaders.filter{it in active}.ifEmpty{active.toList()};val preferred=selectSets(currentLeaders,choices,limit,base).toMutableList();if(preferred.size<limit){val seen=preferred.map{it.main to it.extra}.toMutableSet();for(t in selectSets(active,choices,limit+0,base))if(preferred.size<limit&&seen.add(t.main to t.extra))preferred.add(t)}
             // Additional candidates from all agents if the council has fewer than requested. No use of current result.
             if(preferred.size<limit){val seen=preferred.map{it.main to it.extra}.toMutableSet();for(t in choices.values.flatten())if(preferred.size<limit&&seen.add(t.main to t.extra))preferred.add(t)}
@@ -95,7 +102,12 @@ object NeuralEvolution {
                 if(rules.correction){a.shadowN++;a.trials++;a.shadowDiff+=shadow.sumOf{it.hits}-h;a.shadowExtraDiff+=shadow.sumOf{it.extra}-x;a.shadowDistance+=m.sumOf{it.distance}-shadow.sumOf{it.distance};a.shadowExtraDistance+=m.sumOf{it.extraOffsets.sumOf{v->abs(v)}}-shadow.sumOf{it.extraOffsets.sumOf{v->abs(v)}}
                 // Evaluate shadow on five future rounds, separately for main and extra. No reward for proximity alone.
                 if(a.shadowN>=5){completed++;var changed=false;if(a.shadowDiff>0){a.shadowMain.copyInto(a.dna);a.validatedMain++;changed=true};if(a.shadowExtraDiff>0){a.shadowExtra.copyInto(a.extraDna);changed=true};if(changed){a.adopted++;adopted++};a.shadowN=0;a.shadowDiff=0;a.shadowExtraDiff=0;a.shadowDistance=0;a.shadowExtraDistance=0}}
-                a.transfer?.let{tr->val variant=transfers.getValue(a.id);transferChanged+=variant.zip(ts).count{(v,t)->v.main!=t.main||v.extra!=t.extra};val cm=variant.map{match(it,row,game)};val delta=cm.sumOf{it.hits}-h;transferHits+=delta;transferDistance+=m.sumOf{it.distance}-cm.sumOf{it.distance};tr.n++;tr.hits+=delta;tr.extraHits+=cm.sumOf{it.extra}-x;if(tr.n>=5){if(tr.hits>0&&(!rules.hypotheses||tr.extraHits>=0)){tr.edges.forEach{(u,v,w)->a.edges[u][v]=(a.edges[u][v]+w).coerceIn(-0.6,0.6)};tr.nodes.forEach{(u,w)->a.weights[u]=(a.weights[u]+w).coerceIn(-0.6,0.6)};tr.dna?.copyInto(a.dna);tr.extraDna?.copyInto(a.extraDna);accepted++;if(rules.hypotheses){a.shadowN=0;a.shadowDiff=0;a.shadowExtraDiff=0;a.shadowDistance=0;a.shadowExtraDistance=0;a.validatedMain++;active.firstOrNull{it.id==tr.donor}?.let{it.usefulTransfers++}};rewards[tr.donor]=(rewards[tr.donor]?:0.0)+10.0}else rejected++;a.transfer=null}}
+                a.transfer?.let{tr->val variant=transfers.getValue(a.id);transferChanged+=variant.zip(ts).count{(v,t)->v.main!=t.main||v.extra!=t.extra};val cm=variant.map{match(it,row,game)};val delta=cm.sumOf{it.hits}-h;transferHits+=delta;transferDistance+=m.sumOf{it.distance}-cm.sumOf{it.distance};tr.n++;tr.hits+=delta;tr.extraHits+=cm.sumOf{it.extra}-x
+                    if(rules.confirmTransfer&&tr.n==5&&tr.hits>0&&tr.extraHits>=0){tr.screeningHits=tr.hits;tr.screeningExtra=tr.extraHits;tr.hits=0;tr.extraHits=0}
+                    else if((!rules.confirmTransfer&&tr.n>=5)||(rules.confirmTransfer&&(tr.n==5||tr.n==15))){if(tr.hits>0&&(!rules.hypotheses||tr.extraHits>=0)&&(!rules.confirmTransfer||tr.n==15&&tr.screeningHits>0)){tr.edges.forEach{(u,v,w)->a.edges[u][v]=(a.edges[u][v]+w).coerceIn(-0.6,0.6)};tr.nodes.forEach{(u,w)->a.weights[u]=(a.weights[u]+w).coerceIn(-0.6,0.6)};tr.dna?.copyInto(a.dna);tr.extraDna?.copyInto(a.extraDna);accepted++;if(rules.hypotheses){a.shadowN=0;a.shadowDiff=0;a.shadowExtraDiff=0;a.shadowDistance=0;a.shadowExtraDistance=0;a.validatedMain++;active.firstOrNull{it.id==tr.donor}?.let{it.usefulTransfers++}};rewards[tr.donor]=(rewards[tr.donor]?:0.0)+10.0}else rejected++;a.transfer=null}}
+                if(rules.adaptProfile){val v=profiles.getValue(a.id).sumOf{match(it,row,game).hits}-h;a.profileN++;a.profileDelta+=v
+                    if(a.profileN==5&&a.profileDelta>0){a.profileScreen=a.profileDelta;a.profileDelta=0}
+                    else if(a.profileN==5||a.profileN==15){if(a.profileN==15&&a.profileScreen>0&&a.profileDelta>0){checkNotNull(a.profile).copyInto(a.coefficients);a.profileAccepted++};a.profile=null;a.profileN=0;a.profileDelta=0;a.profileScreen=0}}
                 for(t in ts){for(n in t.main)a.weights[n]=(a.weights[n]+0.015*((if(n in row.numbers)1.0 else 0.0)-base)).coerceIn(-0.6,0.6);for((u,v) in t.path.zipWithNext())a.edges[u][v]=(a.edges[u][v]+0.02*((if(v in row.numbers)1.0 else 0.0)-base)).coerceIn(-0.6,0.6)};a.path=ts.first().path;a.suggestedMain=suggest(a.dna,raws.getValue(a.id).zip(m).map{(t,z)->geneErrors(t.main,oldDna,1,game.size,z.offsets)},rng);a.suggestedExtra=suggest(a.extraDna,raws.getValue(a.id).zip(m).filter{it.second.extraOffsets.isNotEmpty()}.map{(t,z)->geneErrors(t.extra,oldExtra,if(game==Game.LOTTO)0 else 1,if(game==Game.LOTTO)9 else 12,z.extraOffsets)},rng)
             }
             // Communication is a hypothesis, not an immediate overwrite of an agent map.
@@ -118,43 +130,44 @@ object NeuralEvolution {
             val runtime=Runtime.getRuntime();val free=runtime.maxMemory()-(runtime.totalMemory()-runtime.freeMemory());val room=(free/8/(128*1024L)-active.size).coerceAtLeast(0)
             val weak=ranked.filter{own.getValue(it.id).sumOf{m->m.hits}<5*expected};val juvenile=active.count{it.age<5&&it.parents.isNotEmpty()}
             val parents=if(rules.evidenceBirth)ranked.filter{it.age>=5&&it.validatedMain>0&&it.score(base)>=base} else ranked
-            if(rules.reproduction&&parents.size>=2&&(if(rules.evidenceBirth)true else weak.size*2>=active.size&&(round==1||ranked.map{it.score(base)}.average()<base))&&juvenile==0&&room>=2){val parent=parents.first();val partner=parents.drop(1).filter{b->b.path.intersect(parent.path.toSet()).isNotEmpty()&&!b.dna.contentEquals(parent.dna)}.maxByOrNull{b->b.score(base)+0.01*b.dna.indices.count{b.dna[it]!=parent.dna[it]}};if(partner!=null&&parent.credit>=75&&partner.credit>=75){parent.credit-=75;partner.credit-=75;repeat(2){childIndex->val dna=IntArray(game.drawn){j->if((j+childIndex)%2==0)parent.dna[j]else partner.dna[j]};val xd=IntArray(extraN){j->if((j+childIndex)%2==0)parent.extraDna[j]else partner.extraDna[j]};var childDna=mutate(dna,rng);val childExtra=mutate(xd,rng);repeat(12){if(active.any{it.dna.contentEquals(childDna)&&it.extraDna.contentEquals(childExtra)})childDna=mutate(childDna,rng)};val child=Brain(nextId++,listOf(parent.id,partner.id),childDna,childExtra,game.size);for(u in 1..game.size){child.weights[u]=(parent.weights[u]+partner.weights[u])*0.25;for(v in 1..game.size)child.edges[u][v]=(parent.edges[u][v]+partner.edges[u][v])*0.25};active.add(child);born.add(child.id)}}}
+            if(rules.reproduction&&parents.size>=2&&(if(rules.evidenceBirth)true else weak.size*2>=active.size&&(round==1||ranked.map{it.score(base)}.average()<base))&&juvenile==0&&room>=2){val parent=parents.first();val partner=parents.drop(1).filter{b->b.path.intersect(parent.path.toSet()).isNotEmpty()&&!b.dna.contentEquals(parent.dna)}.maxByOrNull{b->b.score(base)+0.01*b.dna.indices.count{b.dna[it]!=parent.dna[it]}};if(partner!=null&&parent.credit>=75&&partner.credit>=75){parent.credit-=75;partner.credit-=75;repeat(2){childIndex->val dna=IntArray(game.drawn){j->if((j+childIndex)%2==0)parent.dna[j]else partner.dna[j]};val xd=IntArray(extraN){j->if((j+childIndex)%2==0)parent.extraDna[j]else partner.extraDna[j]};var childDna=mutate(dna,rng);val childExtra=mutate(xd,rng);repeat(12){if(active.any{it.dna.contentEquals(childDna)&&it.extraDna.contentEquals(childExtra)})childDna=mutate(childDna,rng)};val child=Brain(nextId++,listOf(parent.id,partner.id),childDna,childExtra,game.size);for(u in 1..game.size){child.weights[u]=(parent.weights[u]+partner.weights[u])*0.25;for(v in 1..game.size)child.edges[u][v]=(parent.edges[u][v]+partner.edges[u][v])*0.25};if(rules.adaptProfile)for(j in child.coefficients.indices)child.coefficients[j]=(parent.coefficients[j]+partner.coefficients[j])/2;active.add(child);born.add(child.id)}}}
             if(round%5==0&&rules.retirement){for(a in active.toList()){if(a.age>=10&&a.score(base)<base*0.75){a.weakChecks++;if(a.weakChecks==1){a.suggestedMain=mutate(a.dna,rng);a.suggestedExtra=mutate(a.extraDna,rng)}}else a.weakChecks=0;if(a.weakChecks>=2&&active.size>2){a.retired=true;dead.add(a.view());active.remove(a);retired.add(a.id)}}};if(round%rules.councilEvery==0)leaders=council(active,base,1)
             val metrics=Metrics(allScores.sumOf{it.hits},own.values.flatten().sumOf{it.hits}.toDouble()/(own.size*5*game.drawn),diversity(choices.values.map{it.first().path.zipWithNext().map{(u,v)->u*64+v}.toSet()},game.drawn-1),diversity(choices.values.map{it.first().main.toSet()},game.drawn),shadowHits,shadowDistance.toDouble()/(own.size*5*game.drawn),transfers.size,accepted,rejected,transferHits,if(transfers.isEmpty())0.0 else transferDistance.toDouble()/(transfers.size*5*game.drawn),completed,transferChanged)
             reports.add(Round(row.date,active.size,born,retired,currentLeaders.map{it.id},scored.sumOf{it.hits},refScores.sumOf{it.hits},scored.sumOf{it.extra},refScores.sumOf{it.extra},scored.map{it.distance.toDouble()/game.drawn}.average(),refScores.map{it.distance.toDouble()/game.drawn}.average(),scored.maxOf{it.hits},messages,adopted,preferred,scored.first().offsets,metrics));progress(round,count)
         }
         val checkpoint=if(rules.hypotheses)buildString{appendLine("Snapshot audit (nu este checkpoint de reluare) · $game · seed=$seed · ${rules.label} · nextId=$nextId · lideri=${leaders.map{it.id}} · ultima=${rows[first+count-1].date}");active.forEach{append(it.snapshot())}}else ""
-        return Report(game,rows[first-50].date,rows[first-1].date,reports,dead+active.map{it.view()},limit,stats,checkpoint,rules.label)
+        return Report(game,rows[first-rules.activeWindow].date,rows[first-1].date,reports,dead+active.map{it.view()},limit,stats,checkpoint,rules.label)
     }
     data class Comparison(val summary:String,val detail:String,val daily:Report)
-    fun compare(game:Game,rows:List<Draw>,start:LocalDate,count:Int,limit:Int,seed:Int,repeats:Int=3,cancel:()->Boolean={false},progress:(Int,Int)->Unit={_,_->}):Comparison{
-        require(repeats in 1..5)
+    fun compare(game:Game,rows:List<Draw>,start:LocalDate,count:Int,limit:Int,seed:Int,repeats:Int=3,cancel:()->Boolean={false},progress:(Int,Int)->Unit={_,_->},variants:List<Rules> = modes):Comparison{
+        require(repeats in 1..5);require(variants.isNotEmpty());if(variants==windowModes)require(rows.indexOfFirst{it.date>=start}>=100){"Comparația ferestrelor necesită 100 extrageri înainte de prima rundă."}
         val sums=StringBuilder();val detail=StringBuilder();var daily:Report?=null
-        val total=count*modes.size*repeats;var done=0
+        val total=count*variants.size*repeats;var done=0
         val stats=linkedMapOf<Rules,MutableList<Report>>()
         for(rep in 0 until repeats){val sd=seed+rep;var full5:Report?=null
-            for(mode in modes){check(!cancel()){ "Test întrerupt" };val r=runConfigured(game,rows,start,count,limit,sd,mode,cancel){n,_->progress(done+n,total)};done+=count
+            for(mode in variants){check(!cancel()){ "Test întrerupt" };val r=runConfigured(game,rows,start,count,limit,sd,mode,cancel){n,_->progress(done+n,total)};done+=count
                 stats.getOrPut(mode){mutableListOf()}.add(r)
                 if(mode==modes[3])full5=r
                 if(mode==modes[4]){val control=checkNotNull(full5);check(control.agents==r.agents&&control.rounds.map{it.metrics}==r.rounds.map{it.metrics}){"Consiliul a modificat populația în testul izolat"}}
-                if(mode==modes.last()&&rep==0)daily=r
+                if(mode==variants.last()&&rep==0)daily=r
                 detail.appendLine("${mode.label} | seed $sd")
                 for(x in r.rounds)detail.appendLine("${x.date} | consiliu ${x.council.joinToString()} | exacte ${x.hits} | populație ${x.metrics.allHits} | aleatoriu ${x.randomHits} | extra ${x.extraHits}/${x.randomExtra} | distanță ${x.distance}/${x.randomDistance} | agenți ${x.population} | nașteri ${x.born.joinToString()} | retrageri ${x.retired.joinToString()} | corecții ${x.adopted} | transferuri ${x.metrics.accepted}/${x.metrics.rejected}")
                 detail.appendLine()
             }
         }
         val first=checkNotNull(daily);val denom=count*limit*game.drawn*repeats
-        sums.appendLine("Neural Evolution 3.4 · $game · ${first.rounds.first().date} – ${first.rounds.last().date}")
-        sums.appendLine("Context ${first.contextStart} – ${first.contextEnd} · $count runde · $limit seturi · $repeats seeds ($seed … ${seed+repeats-1})")
-        sums.appendLine("Aceleași extrageri; seed-urile nu sunt eșantioane istorice independente. M1 are ADN inițial fix. M1–M3: fără nașteri/retrageri. M4/M5: aceeași populație, doar frecvența consiliului diferă. M6 transferă ADN și mapare; M7 schimbă și regula de reproducere.")
+        sums.appendLine("Neural Evolution 3.5 · $game · ${first.rounds.first().date} – ${first.rounds.last().date}")
+        sums.appendLine("Context grafic ${first.contextStart} – ${first.contextEnd} · $count runde · $limit seturi · $repeats seeds ($seed … ${seed+repeats-1})")
+        sums.appendLine("Aceleași extrageri; seed-urile nu sunt eșantioane istorice independente. M1 are ADN inițial fix. M1–M3: fără nașteri/retrageri. M4/M5: aceeași populație, doar frecvența consiliului diferă. M6 transferă ADN și mapare; M7 schimbă și regula de reproducere. M8: M6 cu confirmare 5+10; M9: M8 + ponderi adaptive. W1–W3: același M6, doar ferestrele diferă.")
         fun fmt(x:Double)=String.format(java.util.Locale.ROOT,"%.2f",x)
         for((m,rs) in stats){val hits=rs.sumOf{r->r.rounds.sumOf{it.hits}};val random=rs.sumOf{r->r.rounds.sumOf{it.randomHits}};val all=rs.sumOf{r->r.rounds.sumOf{it.metrics.allHits}};val dist=rs.flatMap{it.rounds}.map{it.distance}.average();val extra=rs.sumOf{r->r.rounds.sumOf{it.extraHits}};val extraRef=rs.sumOf{r->r.rounds.sumOf{it.randomExtra}}
             sums.appendLine("${m.label}: $hits/$denom (${fmt(100.0*hits/denom)}%) · populație $all · aleatoriu $random · distanță ${fmt(dist)} · extra $extra/$extraRef · agenți finali ${rs.joinToString{it.rounds.last().population.toString()}}")
+            sums.appendLine("  Ferestre ${m.activeWindow}/${m.referenceWindow} · transferuri ${rs.sumOf{r->r.rounds.sumOf{it.metrics.accepted}}}/${rs.sumOf{r->r.rounds.sumOf{it.metrics.rejected}}}")
             sums.appendLine("  Reușite pe seed: ${rs.joinToString{r->r.rounds.sumOf{it.hits}.toString()}}")
         }
-        val five=stats.getValue(modes[3]);val one=stats.getValue(modes[4]);val diffs=one.zip(five).map{(a,b)->a.rounds.sumOf{it.hits}-b.rounds.sumOf{it.hits}}
-        sums.appendLine("Consiliu fiecare rundă minus 5 runde: ${diffs.sum()} reușite; per seed ${diffs.joinToString()}. Referință teoretică ${fmt(100.0*game.drawn/game.size)}%.")
-        return Comparison(sums.toString(),sums.toString()+"\nJURNAL CRONOLOGIC\n"+detail+"\nSTARE AGENȚI · M7 prima inițializare\n"+first.checkpoint,first)
+        if(modes[3] in stats&&modes[4] in stats){val five=stats.getValue(modes[3]);val one=stats.getValue(modes[4]);val diffs=one.zip(five).map{(a,b)->a.rounds.sumOf{it.hits}-b.rounds.sumOf{it.hits}}
+        sums.appendLine("Consiliu fiecare rundă minus 5 runde: ${diffs.sum()} reușite; per seed ${diffs.joinToString()}. Referință teoretică ${fmt(100.0*game.drawn/game.size)}%.")}
+        return Comparison(sums.toString(),sums.toString()+"\nJURNAL CRONOLOGIC\n"+detail+"\nSTARE AGENȚI · ultima configurație, prima inițializare\n"+first.checkpoint,first)
     }
 
     /** Synthetic positive control: a fixed group is sampled with higher inclusion probability.
@@ -165,14 +178,14 @@ object NeuralEvolution {
         fun make(biased:Boolean):List<Draw>{val r=Random(dataSeed);val group=(1..game.size).shuffled(Random(dataSeed xor 0x51)).take(game.drawn*2).toSet();return List(50+count){i->
             val pool=(1..game.size).toMutableList();val chosen=mutableSetOf<Int>();repeat(game.drawn){val bag=pool.flatMap{n->List(if(biased&&n in group)9 else 1){n}};val n=bag.random(r);chosen.add(n);pool.remove(n)}
             Draw(start.plusDays(i.toLong()),chosen,(if(game==Game.LOTTO)0..9 else 1..12).shuffled(r).take(if(game==Game.LOTTO)1 else 2).toSet())}}
-        val summary=StringBuilder("CONTROL SINTETIC 3.4 · $game · seed $seed · $count runde · $limit seturi\nPozitiv: grup fix cu pondere de eșantionare 9:1; negativ: uniform. Regula nu este furnizată agenților. Aceste date NU sunt extrageri reale.\n")
-        val detail=StringBuilder();var final:Report?=null;var done=0;val total=count*4
-        for(biased in listOf(false,true)){val rows=make(biased);for(mode in listOf(modes[1],modes.last())){val r=runConfigured(game,rows,rows[50].date,count,limit,seed,mode,cancel){n,_->progress(done+n,total)};done+=count
+        val summary=StringBuilder("CONTROL SINTETIC 3.5 · $game · seed $seed · $count runde · $limit seturi\nPozitiv: grup fix cu pondere de eșantionare 9:1; negativ: uniform. Regula nu este furnizată agenților. Aceste date NU sunt extrageri reale.\n")
+        val detail=StringBuilder();var final:Report?=null;var done=0;val syntheticModes=listOf(modes[0],modes[1],modes[5],modes[6],modes[7],modes[8]);val total=count*2*syntheticModes.size
+        for(biased in listOf(false,true)){val rows=make(biased);for(mode in syntheticModes){val r=runConfigured(game,rows,rows[50].date,count,limit,seed,mode,cancel){n,_->progress(done+n,total)};done+=count
             val denom=count*limit*game.drawn;val label=if(biased)"Pozitiv" else "Negativ";val hits=r.rounds.sumOf{it.hits};val control=r.rounds.sumOf{it.randomHits};val accepted=r.rounds.sumOf{it.metrics.accepted};val rejected=r.rounds.sumOf{it.metrics.rejected}
             summary.appendLine("$label · ${mode.label}: $hits/$denom vs uniform $control · transferuri $accepted/$rejected · seturi schimbate ${r.rounds.sumOf{it.metrics.transferChanged}} · nașteri ${r.rounds.sumOf{it.born.size}}")
             detail.appendLine("$label · ${mode.label}");r.rounds.forEach{detail.appendLine("${it.date} | exacte ${it.hits} | aleatoriu ${it.randomHits} | distanță ${it.distance} | transferuri ${it.metrics.accepted}/${it.metrics.rejected}")};if(biased&&mode==modes.last())final=r
         }}
-        val out=checkNotNull(final).copy(synthetic=true);return Comparison(summary.toString(),summary.toString()+"\nJURNAL CRONOLOGIC\n"+detail+"\nSTARE AGENȚI · control pozitiv M7\n"+out.checkpoint,out)
+        val out=checkNotNull(final).copy(synthetic=true);return Comparison(summary.toString(),summary.toString()+"\nJURNAL CRONOLOGIC\n"+detail+"\nSTARE AGENȚI · control pozitiv M9\n"+out.checkpoint,out)
     }
 
 }
