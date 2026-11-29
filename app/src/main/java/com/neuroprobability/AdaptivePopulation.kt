@@ -56,6 +56,27 @@ object AdaptivePopulation {
         }
         return Change(before,e.agents.size,retired,born,"Reușite exacte, redundanță hartă, diversitate, comunicare selectivă"+(if(e.agents.size>=budget)" · buget resurse atins" else ""))
     }
+    /** Review the actual population after every revealed result. */
+    fun organic(e:Engine, actual:Set<Int>, history:List<String>, allowGrowth:Boolean=true):String {
+        check(!e.pending)
+        val before=e.agents.size
+        val near=e.agents.count{a->a.last?.let{d->actual.minOf{abs(it-d.number)} in 1..2}==true}
+        val traversed=e.agents.sumOf{a->a.last?.path?.distinct()?.count{it in actual}?:0}
+        val base=e.game.drawn.toDouble()/e.game.size
+        fun evidence(a:Agent,n:Int):Double {val(h,k)=a.window(n);return if(k==0)0.0 else (h-k*base)/sqrt(k*base*(1-base))}
+        val ready=e.agents.filter{it.window(50).second>=25}
+        val elite=ready.filter{evidence(it,50)>1.25}.sortedByDescending{evidence(it,50)}
+        val retired=ready.filter{it.window(100).second>=50&&evidence(it,50)<-1.25&&evidence(it,100)<-1.5}.minByOrNull{evidence(it,100)}
+        var death="—";var birth="—";var parentId="—";var shared=0
+        if(retired!=null&&e.agents.size>1){death=retired.stableId;e.retire(retired)}
+        // CollectiveMemory already exchanged evidence at shared nodes in this evaluation.
+        shared=e.collective.messages.size
+        val cooldown=history.takeLast(25).mapNotNull{Regex("părinte=([0-9a-f-]{36})").find(it)?.groupValues?.get(1)}.toSet()
+        val parent=elite.firstOrNull{it in e.agents&&it.stableId !in cooldown&&it.last?.number in actual&&evidence(it,25)>0.5&&e.collective.member(it).credit>=75}
+        if(allowGrowth&&parent!=null&&e.agents.size<Engine.MAX_RECORD_AGENTS&&deviceBudget(e.game,e.agents.size)>0){parentId=parent.stableId;e.addChild(parent);birth=e.agents.last().stableId;e.collective.birth(parent,e.agents.last())}
+        return "Populație $before → ${e.agents.size}; născut=$birth; părinte=$parentId; retras=$death; comunicări=$shared; aproape ±1/2=$near; noduri reale=$traversed"
+    }
+
     fun validate(game:Game,rows:List<Draw>,incumbent:Int,budget:Int,seed:Int=7421,cancel:()->Boolean={false}):Report {
         require(incumbent in 1..Engine.MAX_RECORD_AGENTS);require(rows.zipWithNext().all{(a,b)->a.date<b.date})
         fun reject(reason:String)=Report(EvolutionSandbox.Result(incumbent,incumbent,0.0,0.0,false,null,reason),reason)

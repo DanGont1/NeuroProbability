@@ -34,7 +34,19 @@ object MapSets {
     }
     fun build(game:Game,engine:Engine,extra:ExtraPool,prior:List<Draw>,limit:Int,filter:Boolean):List<SetChoice>{
         require(limit in 1..100&&engine.game==game&&extra.game==game&&engine.pending)
-        val mainScores=scores(engine.agents,Profile(game,prior).matrix())
+        val profile=Profile(game,prior)
+        val council=engine.collective.council(engine.agents)
+        val mainScores=scores(council,profile.matrix())
+        val windows=listOf(10,25,50,100,500,prior.size).distinct().filter{it>0}
+        val categories=windows.map{w->(1..game.size).map{n->temperature(profile.count(n,w),minOf(w,prior.size),game.drawn.toDouble()/game.size)}}
+        // Soft distribution diagnostic: compare category proportions to available domain, not a hard hot/cold quota.
+        fun balance(values:List<Int>):Double {
+            if(!filter||categories.isEmpty())return 0.0
+            val thermal=categories.map{cats->cats.distinct().sumOf{c->abs(values.count{cats[it-1]==c}/values.size.toDouble()-cats.count{it==c}/cats.size.toDouble())}}.average()
+            val parity=abs(values.count{it%2==0}/values.size.toDouble()-(game.size/2).toDouble()/game.size)
+            val intervals=(0..4).sumOf{k->abs(values.count{(it-1)*5/game.size==k}/values.size.toDouble()-(1..game.size).count{(it-1)*5/game.size==k}/game.size.toDouble())}
+            return 0.04*thermal+0.02*parity+0.02*intervals
+        }
         val extraRows=prior.filter{extra.eligible(it)}.map{d->if(game==Game.LOTTO)d.extra.map{it+1}.toSet()else d.extra}
         val extraScores=scores(extra.agents,NumberProfile(extra.size,extra.agents.size,extraRows).matrix())
         val main=candidates(mainScores,game.drawn,filter).toMutableList()
@@ -42,10 +54,11 @@ object MapSets {
         // Defensive completion if a narrow beam ever retains too few distinct sets.
         if(main.size<limit){val seen=main.map{it.values}.toMutableSet();for(v in RecordedSets.build((1..game.size).toList(),game.drawn,100,filter)){if(seen.add(v))main.add(Candidate(v,v.sumOf{mainScores[it-1]}));if(main.size>=limit)break}}
         require(main.size>=limit&&aux.isNotEmpty()){"Combinatii eligibile insuficiente"}
+        val balanceCosts=main.associate{it.values to balance(it.values)}
         val mainUse=IntArray(game.size+1);val extraUse=IntArray(extra.size+1);val result=mutableListOf<SetChoice>()
         repeat(limit){
             // Greedy diversification: small explicit reuse penalty; retain original score for reporting.
-            val m=main.maxByOrNull{c->c.score/game.drawn-0.045*c.values.sumOf{mainUse[it]}/game.drawn}!!
+            val m=main.maxByOrNull{c->c.score/game.drawn-0.045*c.values.sumOf{mainUse[it]}/game.drawn-balanceCosts.getValue(c.values)}!!
             val e=aux.maxByOrNull{c->c.score/extra.agents.size-0.065*c.values.sumOf{extraUse[it]}/extra.agents.size}!!
             main.remove(m);m.values.forEach{mainUse[it]++};e.values.forEach{extraUse[it]++}
             result.add(SetChoice(m.values,e.values.map{extra.display(it)},(m.score/game.drawn+e.score/extra.agents.size)/2))
