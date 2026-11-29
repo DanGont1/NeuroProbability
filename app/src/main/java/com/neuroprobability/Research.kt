@@ -31,7 +31,7 @@ object Research {
     }
     fun health(engine:Engine):List<String> = buildList {
         if(engine.round<0)add("Contor negativ")
-        if(engine.agents.size !in listOf(9,27,81))add("Dimensiune rețea invalidă")
+        if(engine.agents.size !in 1..Engine.MAX_RECORD_AGENTS)add("Dimensiune rețea invalidă")
         if(engine.agents.map{it.id}.distinct().size!=engine.agents.size)add("ID-uri duplicate")
         for(a in engine.agents){if(a.hits !in 0..a.rounds||a.rounds>engine.round)add("A${a.id}: scor invalid");if(a.weights.any{!it.isFinite()||it !in 0.5..2.0}||a.edges.any{r->r.any{!it.isFinite()||it !in 0.5..2.0}}||a.strategy.any{!it.isFinite()||it !in -0.8..0.8})add("A${a.id}: parametri invalizi")}
     }

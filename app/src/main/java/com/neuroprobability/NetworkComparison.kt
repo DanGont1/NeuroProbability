@@ -26,23 +26,23 @@ object NetworkComparison {
         }
     }
     fun compare(game:Game,rows:List<Draw>,incumbent:Int,seed:Int=7421,cancel:()->Boolean={false}):Report {
-        require(incumbent in sizes);require(rows.size>=241){"Minimum 241 extrageri pentru comparație"};require(rows.zipWithNext().all{(a,b)->a.date<b.date})
+        require(incumbent in 1..Engine.MAX_RECORD_AGENTS);val testedSizes=(sizes+incumbent).distinct();require(rows.size>=241){"Minimum 241 extrageri pentru comparație"};require(rows.zipWithNext().all{(a,b)->a.date<b.date})
         val sample=rows.takeLast(401);val train=sample.dropLast(1);val latest=sample.last();val warm=train.size-120
-        val engines=sizes.map{size->Engine(game,seed).also{while(it.agents.size<size)it.expand()}}
-        val extras=sizes.map{ExtraPool(game,seed xor 0x1234)}
+        val engines=testedSizes.map{size->Engine(game,seed).also{it.resize(size)}}
+        val extras=testedSizes.map{ExtraPool(game,seed xor 0x1234)}
         val histories=engines.map{mutableListOf<Double>()}
         for(i in train.indices){check(!cancel()){"Comparație întreruptă"};val prior=train.subList(0,i);val profile=Profile(game,prior);val row=train[i]
             engines.forEachIndexed{k,e->val decisions=e.propose(profile);if(i>=warm)histories[k].add(decisions.count{it.number in row.numbers}.toDouble()/e.agents.size);e.evaluate(row.numbers);val x=extras[k];if(x.eligible(row)){x.propose(prior);x.evaluate(row.extra)}}
         }
         // Rank using the two pre-latest blocks only. The newest draw never selects a winner.
-        val first=histories.map{it.take(60).average()};val second=histories.map{it.takeLast(60).average()};val base=sizes.indexOf(incumbent)
-        val eligible=sizes.indices.filter{it!=base&&first[it]>first[base]+0.02&&second[it]>second[base]+0.02}
+        val first=histories.map{it.take(60).average()};val second=histories.map{it.takeLast(60).average()};val base=testedSizes.indexOf(incumbent)
+        val eligible=testedSizes.indices.filter{it!=base&&first[it]>first[base]+0.02&&second[it]>second[base]+0.02}
         val winner=eligible.maxByOrNull{(first[it]+second[it])/2}?:base
         val profile=Profile(game,train)
         val scores=engines.mapIndexed{k,e->check(!cancel()){"Comparație întreruptă"};e.propose(profile);val x=extras[k];val m=traces(e.agents,latest.numbers){e.evaluate(latest.numbers)};val ex=if(x.eligible(latest)){x.propose(train);traces(x.agents,latest.extra,x){x.evaluate(latest.extra)}}else emptyList()
-            Score(sizes[k],histories[k].chunked(20).map{it.average()},first[k],second[k],m.count{it.distance.offsets==listOf(0)},m,ex)
+            Score(testedSizes[k],histories[k].chunked(20).map{it.average()},first[k],second[k],m.count{it.distance.offsets==listOf(0)},m,ex)
         }
-        return Report(Research.digest(rows),sample.first().date.toString(),train.last().date.toString(),latest.date.toString(),scores,incumbent,sizes[winner],if(winner==base)"Nicio alternativă nu depășește referința cu peste 2 pp în ambele ferestre." else "Alternativă susținută în ambele ferestre istorice; necesită validarea controlerului activ.")
+        return Report(Research.digest(rows),sample.first().date.toString(),train.last().date.toString(),latest.date.toString(),scores,incumbent,testedSizes[winner],if(winner==base)"Nicio alternativă nu depășește referința cu peste 2 pp în ambele ferestre." else "Alternativă susținută în ambele ferestre istorice; necesită validarea controlerului activ.")
     }
     fun summary(r:Report)=buildString {
         appendLine("Antrenament până la ${r.previousDate} · verificare separată: ${r.latestDate}")

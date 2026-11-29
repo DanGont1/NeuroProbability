@@ -15,24 +15,20 @@ object NetworkReports {
     @Synchronized private fun save(c:Context,g:Game,r:NetworkComparison.Report){
         val historyKey=key(g,"timeline")
         val timeline=prefs(c).getString(historyKey,"").orEmpty().lines().filter{it.isNotBlank()&&it.substringBefore('|')!=r.latestDate}.toMutableList()
-        timeline.add((listOf(r.latestDate,r.incumbent.toString(),r.supportedSize.toString(),r.hash)+r.scores.map{((it.first+it.second)/2).toString()}).joinToString("|"))
-        val edit=prefs(c).edit().putString(key(g,"hash"),r.hash).putInt(key(g,"size"),r.incumbent).putString(key(g,"summary"),NetworkComparison.summary(r)).putString(key(g,"graph"),r.scores.joinToString(";"){s->s.rates.joinToString(",")}).remove(key(g,"error"))
+        timeline.add((listOf(r.latestDate,r.incumbent.toString(),r.supportedSize.toString(),r.hash)+r.scores.take(3).map{((it.first+it.second)/2).toString()}).joinToString("|"))
+        val edit=prefs(c).edit().putString(key(g,"hash"),r.hash).putInt(key(g,"size"),r.incumbent).putString(key(g,"summary"),NetworkComparison.summary(r)).putString(key(g,"graph"),r.scores.take(3).joinToString(";"){s->s.rates.joinToString(",")}).remove(key(g,"error"))
         for(n in NetworkComparison.sizes)edit.putString(key(g,"detail-$n"),NetworkComparison.details(r,n))
         edit.putString(historyKey,timeline.sortedBy{it.substringBefore('|')}.takeLast(60).joinToString("\n")).apply();ExternalVault.request(c)
     }
     fun validate(c:Context,g:Game,rows:List<Draw>,size:Int,fallback:Int,cancel:()->Boolean={false}):EvolutionSandbox.Result {
-        if(rows.size<241)return EvolutionSandbox.validate(g,rows,size,fallback,cancel=cancel)
-        val report=NetworkComparison.compare(g,rows,size,cancel=cancel)
-        if(!cancel())save(c,g,report)
-        // Independent, existing specialization gate; leave newest draw out of both validation windows.
-        val prior=rows.dropLast(1)
-        val result=EvolutionSandbox.validate(g,prior,size,report.supportedSize,cancel=cancel)
-        if(result.accepted&&result.model!=null&&!cancel()){
-            result.model.propose(Profile(g,prior.takeLast(400)))
-            result.model.evaluate(rows.last().numbers)
+        val report=AdaptivePopulation.validate(g,rows,size,AdaptivePopulation.deviceBudget(g,size),cancel=cancel)
+        if(!cancel()){
+            prefs(c).edit().putString(key(g,"adaptive"),report.description).apply()
+            ExternalVault.request(c)
         }
-        return result.copy(reason=result.reason+" · ultima extragere separată: ${rows.last().date}")
+        return report.result
     }
+
     fun request(c:Context,g:Game,rows:List<Draw>,size:Int,callback:(()->Unit)?=null){
         if(rows.size<241||current(c,g,rows,size))return
         synchronized(this){if(!busy.add(g))return}

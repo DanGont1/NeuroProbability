@@ -4,11 +4,11 @@ package com.neuroprobability
 object EvolutionSandbox {
     data class Result(val baselineSize:Int,val candidateSize:Int,val firstDelta:Double,val secondDelta:Double,val accepted:Boolean,val model:Engine?,val reason:String)
     fun validate(game:Game,rows:List<Draw>,currentSize:Int,candidateSize:Int,seed:Int=7421,cancel:()->Boolean={false}):Result {
-        require(currentSize in listOf(9,27,81)&&candidateSize in listOf(9,27,81))
+        require(currentSize in 1..Engine.MAX_RECORD_AGENTS&&candidateSize in 1..Engine.MAX_RECORD_AGENTS)
         require(rows.zipWithNext().all{(a,b)->a.date<b.date})
         if(rows.size<240)return Result(currentSize,candidateSize,0.0,0.0,false,null,"Minimum 240 extrageri pentru validare")
         val sample=rows.takeLast(400);val warm=sample.size-120
-        fun fresh(n:Int):Engine=Engine(game,seed).also{while(it.agents.size<n)it.expand()}
+        fun fresh(n:Int):Engine=Engine(game,seed).also{it.resize(n)}
         val baseline=fresh(currentSize);val challenger=fresh(candidateSize)
         // Experimental specialization: distinct factor/sign families compete against an unchanged control.
         challenger.agents.forEachIndexed{i,a->

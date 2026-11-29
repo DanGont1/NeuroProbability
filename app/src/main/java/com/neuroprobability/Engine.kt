@@ -6,7 +6,8 @@ import java.io.*
 
 enum class Game(val size:Int,val drawn:Int) { LOTTO(49,6), EURO(50,5) }
 data class Decision(val number:Int,val path:List<Int>):Serializable
-class Agent(val id:Int, val size:Int, private val rng:Random) {
+class Agent(id:Int, val size:Int, private val rng:Random) {
+    var id:Int=id; internal set
     var stableId: String = java.util.UUID.randomUUID().toString(); internal set
     val weights = DoubleArray(size){1.0}
     val edges = Array(size){DoubleArray(size){1.0}}
@@ -72,13 +73,29 @@ class Agent(val id:Int, val size:Int, private val rng:Random) {
 class Engine(val game:Game, seed:Int=Random.nextInt()) {
     private val rng=Random(seed)
     val agents=MutableList(9){Agent(it+1,game.size,Random(rng.nextInt()))}
-    fun expand(){check(!pending); if(agents.size>=81)return; val parents=agents.toList(); repeat(parents.size*2){i-> val parent=parents[i%parents.size]; val child=Agent(agents.size+1,game.size,Random(rng.nextInt())); for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0); for(m in child.weights.indices) child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5};for(k in child.strategy.indices)child.strategy[k]=(parent.strategy[k]*0.5+child.strategy[k]*0.5);agents.add(child)}}
-    fun contract(){check(!pending);if(agents.size>9){val keep=agents.size/3;agents.subList(keep,agents.size).clear()}}
+    /** Legacy manual controls. The adaptive controller uses resize instead. */
+    fun expand(){if(agents.size<81)resize(minOf(81,agents.size*3))}
+    fun contract(){if(agents.size>9)resize(maxOf(9,agents.size/3))}
+    fun resize(count:Int){
+        check(!pending);require(count in 1..MAX_RECORD_AGENTS)
+        if(count<agents.size){agents.subList(count,agents.size).clear()}
+        else if(count>agents.size){val parents=agents.toList();while(agents.size<count){val parent=parents[(agents.size-parents.size)%parents.size];addChild(parent)}}
+        agents.forEachIndexed{i,a->a.id=i+1}
+    }
+    internal fun addChild(parent:Agent){
+        check(!pending);require(agents.size<MAX_RECORD_AGENTS)
+        val child=Agent(agents.size+1,game.size,Random(rng.nextInt()))
+        for(n in child.weights.indices){child.weights[n]=(1+(parent.weights[n]-1)*0.5).coerceIn(0.5,2.0);for(m in child.weights.indices)child.edges[n][m]=1+(parent.edges[n][m]-1)*0.5}
+        for(k in child.strategy.indices)child.strategy[k]=parent.strategy[k]*0.5+child.strategy[k]*0.5
+        agents.add(child)
+    }
+    internal fun retire(agent:Agent){check(!pending);require(agents.size>1&&agents.remove(agent));agents.forEachIndexed{i,a->a.id=i+1}}
     /** New generation inherits validated parameters, not historical success counters. */
     fun installValidated(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&Research.health(trained).isEmpty());val replacement=trained.agents.mapIndexed{i,parent->Agent(i+1,game.size,Random(rng.nextInt())).also{it.adopt(parent)}};agents.clear();agents.addAll(replacement)}
-    fun adopt(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&round==0);while(agents.size<trained.agents.size)expand();require(agents.size==trained.agents.size);agents.zip(trained.agents).forEach{(a,b)->a.adopt(b)}}
+    fun adopt(trained:Engine){require(game==trained.game&&!pending&&!trained.pending&&round==0);resize(trained.agents.size);agents.zip(trained.agents).forEach{(a,b)->a.adopt(b)}}
     fun save(out:OutputStream){DataOutputStream(out).apply{writeInt(8);writeInt(game.ordinal);writeInt(round);writeInt(lastDraw.size);lastDraw.forEach{writeInt(it)};writeInt(agents.size);agents.forEach{it.save(this)};writeBoolean(pending);agents.forEach{writeUTF(it.stableId);it.saveRecent(this)};flush()}}
-    companion object {fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6||version==7||version==8);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt().also{require(it>=0)};e.lastDraw=List(input.readInt().also{require(it==0||it==e.game.drawn)}){input.readInt().also{require(it in 1..e.game.size)}}.toSet();require(e.lastDraw.isEmpty()||e.lastDraw.size==e.game.drawn);val count=input.readInt();require(count in listOf(9,27,81));while(e.agents.size<count)e.expand();e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();if(version>=7){e.agents.forEach{it.stableId=java.util.UUID.fromString(input.readUTF()).toString();if(version>=8)it.loadRecent(input)};require(e.agents.map{it.stableId}.distinct().size==count)};require(Research.health(e).isEmpty()){ "Memorie invalidă" };return e}}
+    companion object {const val MAX_RECORD_AGENTS=256 // defensive deserialization limit, not a population target
+        fun restore(source:InputStream):Engine {val input=DataInputStream(source);val version=input.readInt();require(version==2||version==5||version==6||version==7||version==8);val e=Engine(Game.values()[input.readInt()]);e.round=input.readInt().also{require(it>=0)};e.lastDraw=List(input.readInt().also{require(it==0||it==e.game.drawn)}){input.readInt().also{require(it in 1..e.game.size)}}.toSet();require(e.lastDraw.isEmpty()||e.lastDraw.size==e.game.drawn);val count=input.readInt();require(count in 1..MAX_RECORD_AGENTS);e.resize(count);e.agents.forEach{it.load(input,version)};if(version>=6)e.pending=input.readBoolean();if(version>=7){e.agents.forEach{it.stableId=java.util.UUID.fromString(input.readUTF()).toString();if(version>=8)it.loadRecent(input)};require(e.agents.map{it.stableId}.distinct().size==count)};require(Research.health(e).isEmpty()){ "Memorie invalidă" };return e}}
     var round=0; private set
     var lastDraw=emptySet<Int>(); private set
     var pending=false; private set
