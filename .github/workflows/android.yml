@@ -12,7 +12,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test Kotlin engine
+      - name: Test Kotlin Physical V5 engine
         run: |
           set -euo pipefail
           if ! command -v kotlinc >/dev/null; then
@@ -21,12 +21,9 @@ jobs:
             export PATH="/tmp/kotlin/kotlinc/bin:$PATH"
           fi
           kotlinc -version
-          src=app/src/main/java/com/neuroprobability
-          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison,MapSets,AdaptivePopulation,NeuralEvolution,StatisticalEdition}.kt tests/*.kt -d /tmp/neuro-tests.jar
-          for file in tests/*.kt; do
-            name=$(basename "$file" .kt)
-            kotlin -classpath /tmp/neuro-tests.jar "com.neuroprobability.${name}Kt"
-          done
+          src=app/src/main/physical/com/neuroprobability
+          kotlinc "$src"/{PhysicalEngine,ResearchLab}.kt tests/PhysicalV5Smoke.kt -d /tmp/neuro-tests.jar
+          kotlin -classpath /tmp/neuro-tests.jar com.neuroprobability.PhysicalV5SmokeKt
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'

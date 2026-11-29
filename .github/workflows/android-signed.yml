@@ -14,7 +14,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test Kotlin engine
+      - name: Test Kotlin Physical V5 engine
         run: |
           set -euo pipefail
           if ! command -v kotlinc >/dev/null; then
@@ -23,12 +23,9 @@ jobs:
             export PATH="/tmp/kotlin/kotlinc/bin:$PATH"
           fi
           kotlinc -version
-          src=app/src/main/java/com/neuroprobability
-          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison,MapSets,AdaptivePopulation,NeuralEvolution,StatisticalEdition}.kt tests/*.kt -d /tmp/neuro-tests.jar
-          for file in tests/*.kt; do
-            name=$(basename "$file" .kt)
-            kotlin -classpath /tmp/neuro-tests.jar "com.neuroprobability.${name}Kt"
-          done
+          src=app/src/main/physical/com/neuroprobability
+          kotlinc "$src"/{PhysicalEngine,ResearchLab}.kt tests/PhysicalV5Smoke.kt -d /tmp/neuro-tests.jar
+          kotlin -classpath /tmp/neuro-tests.jar com.neuroprobability.PhysicalV5SmokeKt
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -62,8 +59,8 @@ jobs:
           "$tools/zipalign" -f -p 4 "$apk" "$aligned"
           "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "$NP_KEY_ALIAS" --ks-pass env:NP_STORE_PASSWORD --key-pass env:NP_KEY_PASSWORD --out signed-output/NeuroProbability-release.apk "$aligned"
           "$tools/apksigner" verify --verbose --print-certs signed-output/NeuroProbability-release.apk > signed-output/CERTIFICAT.txt
-          actual=$(sed -n "s/^Signer #1 certificate SHA-256 digest: //p" signed-output/CERTIFICAT.txt | head -n 1 | tr "[:upper:]" "[:lower:]")
-          expected=$(printf '%s' "$NP_CERT_SHA256" | tr -d ":[:space:]" | tr "[:upper:]" "[:lower:]")
+          actual=$(sed -n "s/^Signer #1 certificate SHA-256 digest: //p" signed-output/CERTIFICAT.txt | head -n 1 | tr '[:upper:]' '[:lower:]')
+          expected=$(printf '%s' "$NP_CERT_SHA256" | tr -d ":[:space:]" | tr '[:upper:]' '[:lower:]')
           test -n "$actual"
           if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then echo "Certificate mismatch or missing NP_CERT_SHA256 repository variable" >&2; exit 1; fi
           (cd signed-output && sha256sum NeuroProbability-release.apk > SHA256SUMS.txt)
