@@ -51,6 +51,7 @@ object SyncStore {
     }
     fun evolve(c:Context,l:Lab):Boolean {
         val g=l.game;val context=c.applicationContext;val prefs=context.getSharedPreferences("updates",Context.MODE_PRIVATE)
+        if(prefs.getBoolean("statistical-edition-v37",false))return false
         if(g in validating)return true
         if(!prefs.getBoolean("evolution-$g",true)||l.target!=null||l.engine.pending||l.trainedUntil==null)return false
         val size=l.engine.agents.size
@@ -71,8 +72,8 @@ object SyncStore {
             finally{ExternalVault.request(context);stateChanged?.invoke(g)}
         }}.start();return true
     }
-    fun prepare(c:Context,l:Lab,a:Archive){if(l.game in validating)return;if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null||l.trainedUntil==null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
-    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);if(added>0&&!historyForegroundBusy&&g !in validating&&l.trainedUntil!=null)NetworkReports.request(c,g,a.draws,l.engine.agents.size);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply();ExternalVault.request(c)}
+    fun prepare(c:Context,l:Lab,a:Archive){if(c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("statistical-edition-v37",false))return;if(l.game in validating)return;if(evolve(c,l))return;if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("automaticLive",false)||l.target!=null||l.trainedUntil==null)return;val last=a.draws.lastOrNull()?.date?:return;val now=ZonedDateTime.now(ZoneId.of("Europe/Berlin"));val date=ExperimentTools.automaticTarget(l.game,now,last)?:return;val prefs=c.getSharedPreferences("updates",Context.MODE_PRIVATE);l.prepare(date,a.draws,prefs.getInt("setLimit-${l.game}",5).coerceIn(1,100),prefs.getBoolean("filterPatterns",false));saveLive(c,l)}
+    fun ingest(c:Context,g:Game,rows:List<Draw>){val a=readArchive(c,g);val added=a.merge(rows);write(archiveFile(c,g)){it.write(a.csv().toByteArray())};val l=readLive(c,g);a.draws.firstOrNull{it.date==l.target}?.let{if(l.resolve(it)){saveLive(c,l)}};prepare(c,l,a);if(!c.getSharedPreferences("updates",Context.MODE_PRIVATE).getBoolean("statistical-edition-v37",false)&&added>0&&!historyForegroundBusy&&g !in validating&&l.trainedUntil!=null)NetworkReports.request(c,g,a.draws,l.engine.agents.size);c.getSharedPreferences("updates",Context.MODE_PRIVATE).edit().putString("success-$g",Instant.now().toString()).putString("status-$g","$added extrageri noi").apply();ExternalVault.request(c)}
 }
 class BackgroundSync:JobService(){
     @Volatile private var generation=0
@@ -97,7 +98,7 @@ class HistorySync:JobService(){
         val prefs=getSharedPreferences("updates",MODE_PRIVATE)
         val token=++generation
         val tasks=mutableListOf<Triple<Game,List<Draw>,ByteArray?>>()
-        for(g in Game.values())if(prefs.getBoolean("auto-history-$g",false))try{
+        for(g in Game.values())if(!prefs.getBoolean("statistical-edition-v37",false)&&prefs.getBoolean("auto-history-$g",false))try{
             val rows=SyncStore.readArchive(this,g).draws
             val before=readRaw(g)
             if(rows.isNotEmpty())tasks.add(Triple(g,rows,before))
@@ -119,7 +120,7 @@ class HistorySync:JobService(){
                 if(token!=generation)return@post
                 if(!SyncStore.uiActive&&!SyncStore.historyForegroundBusy){
                     for((g,before,out) in completed)try{
-                        if(!prefs.getBoolean("auto-history-$g",false))continue
+                        if(prefs.getBoolean("statistical-edition-v37",false)||!prefs.getBoolean("auto-history-$g",false))continue
                         val current=readRaw(g)
                         val originalRows=tasks.first{it.first==g}.second
                         val currentRows=SyncStore.readArchive(this,g).draws
