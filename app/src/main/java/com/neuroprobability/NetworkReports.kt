@@ -12,10 +12,13 @@ object NetworkReports {
     private fun prefs(c:Context)=c.getSharedPreferences("updates",Context.MODE_PRIVATE)
     fun key(g:Game,field:String)="comparison-$g-$field"
     fun current(c:Context,g:Game,rows:List<Draw>,size:Int)=prefs(c).getString(key(g,"hash"),null)==Research.digest(rows)&&prefs(c).getInt(key(g,"size"),0)==size
-    private fun save(c:Context,g:Game,r:NetworkComparison.Report){
+    @Synchronized private fun save(c:Context,g:Game,r:NetworkComparison.Report){
+        val historyKey=key(g,"timeline")
+        val timeline=prefs(c).getString(historyKey,"").orEmpty().lines().filter{it.isNotBlank()&&it.substringBefore('|')!=r.latestDate}.toMutableList()
+        timeline.add((listOf(r.latestDate,r.incumbent.toString(),r.supportedSize.toString(),r.hash)+r.scores.map{((it.first+it.second)/2).toString()}).joinToString("|"))
         val edit=prefs(c).edit().putString(key(g,"hash"),r.hash).putInt(key(g,"size"),r.incumbent).putString(key(g,"summary"),NetworkComparison.summary(r)).putString(key(g,"graph"),r.scores.joinToString(";"){s->s.rates.joinToString(",")}).remove(key(g,"error"))
         for(n in NetworkComparison.sizes)edit.putString(key(g,"detail-$n"),NetworkComparison.details(r,n))
-        edit.apply();ExternalVault.request(c)
+        edit.putString(historyKey,timeline.sortedBy{it.substringBefore('|')}.takeLast(60).joinToString("\n")).apply();ExternalVault.request(c)
     }
     fun validate(c:Context,g:Game,rows:List<Draw>,size:Int,fallback:Int,cancel:()->Boolean={false}):EvolutionSandbox.Result {
         if(rows.size<241)return EvolutionSandbox.validate(g,rows,size,fallback,cancel=cancel)

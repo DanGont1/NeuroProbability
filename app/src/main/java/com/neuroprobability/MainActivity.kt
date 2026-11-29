@@ -115,7 +115,8 @@ class MainActivity:Activity(){
         val label=if(total==0)"Bază goală" else if(processed==0)"Neantrenat" else if(remaining==0)"Antrenament complet" else "Antrenament parțial"
         uiText(parent,label,color,16f,true);uiText(parent,"$processed / $total extrageri procesate",color,20f,true)
         parent.addView(ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=maxOf(1,total);progress=processed;progressTintList=android.content.res.ColorStateList.valueOf(color)},LinearLayout.LayoutParams(-1,dp(12)))
-        uiText(parent,"Rămase: $remaining · ultima procesată: ${h.lastDate?:"—"}",uiMuted,13f);if(processed==0&&total>0)uiText(parent,"Dacă ai antrenat anterior, verifică exportul JSON înainte de a reîncepe.",uiAmber,12f)
+        uiText(parent,"Rămase: $remaining · ultima procesată: ${h.lastDate?:"—"}",uiMuted,13f)
+        h.lastDate?.let{date->val prior=a.draws.lastOrNull{it.date<date}?.date;uiText(parent,"Context înaintea ultimei evaluări: ${prior?:"—"}\nUltima evaluare istorică și calibrare: $date",uiMuted,12f)};if(processed==0&&total>0)uiText(parent,"Dacă ai antrenat anterior, verifică exportul JSON înainte de a reîncepe.",uiAmber,12f)
         savedState(parent,g,"history")
     }
     private fun pct(v:Double)=String.format(java.util.Locale.US,"%.2f%%",100*v)
@@ -211,7 +212,7 @@ class MainActivity:Activity(){
         val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(12,18,26))};val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(4))};shell.addView(header);val scroll=ScrollView(this).apply{addView(root);isFillViewport=true};screenScroll=scroll;shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);shell.setOnApplyWindowInsetsListener{v,i->if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom)};i}
         fun label(s:String)=TextView(this).apply{text=s;textSize=16f;setTextColor(Color.WHITE)}
         fun button(s:String,action:()->Unit){controls.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);minHeight=dp(48);minimumHeight=dp(48);setPadding(8,8,8,8);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        header.addView(label("NEUROPROBABILITY / 2.4").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
+        header.addView(label("NEUROPROBABILITY / 2.5").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
         fun navRow(parent:LinearLayout,items:List<Pair<String,()->Unit>>){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((name,action) in items){row.addView(Button(this).apply{text=name;textSize=12f;setAllCaps(false);minHeight=dp(44);minimumHeight=dp(44);setPadding(dp(3),0,dp(3),0);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(48),1f))};parent.addView(row)}
         navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Meniu" to {android.app.AlertDialog.Builder(this).setTitle("Navigare").setItems(pageNames.toTypedArray()){_,which->go(which)}.show()}))
         val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};shell.addView(bottom)
@@ -281,6 +282,39 @@ class MainActivity:Activity(){
     private fun sync(){if(syncing||backupInProgress)return;syncing=true;if(tab==3)showTab();Thread{for(g in Game.values()){try{val a=Archive(g);a.merge(a.parse(BackgroundSync.download(g),true));val incoming=a.draws;runOnUiThread{try{val callback=SyncStore.foreground;if(callback!=null)callback(g,incoming) else SyncStore.ingest(this,g,incoming)}catch(e:Exception){prefs.edit().putString("status-$g","Eroare: ${e.message}").apply()}}}catch(e:Exception){runOnUiThread{prefs.edit().putString("status-$g","Offline / ${e.message}").apply()}}};runOnUiThread{syncing=false;if(tab==3||tab==5||tab==13)showTab()}}.start()}
     private fun localTime(raw:String?):String=try{java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))}catch(e:Exception){"—"}
     private var comparisonDetail=9
+    private var comparisonAdvanced=false
+    private var comparisonAll=false
+    private fun drawRoute(parent:LinearLayout,path:List<Int>,actual:Set<Int>,edgeChanges:List<Double>){
+        if(path.isEmpty())return
+        parent.addView(object:View(this@MainActivity){
+            private val p=Paint(3)
+            override fun onDraw(canvas:Canvas){super.onDraw(canvas);if(width<=0)return
+                val r=minOf(dp(12).toFloat(),width.toFloat()/(path.size*3));val step=(width-2*r)/maxOf(1,path.size-1);val y=height/2f
+                for(i in 0 until path.lastIndex){val delta=edgeChanges.getOrNull(i)?:0.0;p.color=if(delta>0)uiGreen else if(delta<0)uiRed else uiAmber;p.strokeWidth=dp(2).toFloat();canvas.drawLine(r+i*step,y,r+(i+1)*step,y,p)}
+                path.forEachIndexed{i,n->val x=r+i*step;p.color=if(n in actual)uiGreen else Color.rgb(45,65,78);canvas.drawCircle(x,y,r,p);p.color=if(n in actual)Color.BLACK else Color.WHITE;p.textSize=dp(10).toFloat();p.textAlign=Paint.Align.CENTER;canvas.drawText(n.toString(),x,y-(p.ascent()+p.descent())/2,p)}
+            }
+        },LinearLayout.LayoutParams(-1,dp(38)))
+    }
+    private fun showCompactTraces(parent:LinearLayout,raw:String,last:Draw?){
+        val blocks=Regex("(?m)^(?=[AE]\\d+:)").split(raw).filter{it.matches(Regex("(?s)^[AE]\\d+:.*"))}
+        if(blocks.isEmpty()){uiText(parent,raw,uiMuted,12f);return}
+        for(block in if(comparisonAll)blocks else blocks.take(12)){
+            val lines=block.trim().lines();val first=lines.first();val n=first.substringAfter(':').trim().substringBefore(' ').toIntOrNull()
+            val actual=if(first.startsWith("E"))last?.extra.orEmpty() else last?.numbers.orEmpty()
+            val exact=n!=null&&n in actual;val color=if(exact)uiGreen else uiAmber
+            uiText(parent,first,color,14f,true)
+            val path=lines.firstOrNull{it.startsWith("Traseu:")}?.substringAfter(':')?.split('→')?.mapNotNull{it.trim().toIntOrNull()}.orEmpty()
+            val deltaLine=lines.firstOrNull{it.startsWith("Δ pondere")}.orEmpty()
+            val deltas=Regex("(\\d+)→(\\d+):\\s*(-?\\d+(?:\\.\\d+)?)").findAll(deltaLine).associate{m->(m.groupValues[1].toInt() to m.groupValues[2].toInt()) to m.groupValues[3].toDouble()}
+            drawRoute(parent,path,actual,path.zipWithNext().map{deltas[it]?:0.0})
+            val visited=path.filter{it in actual}.distinct();uiText(parent,"Noduri reale traversate: ${if(visited.isEmpty())"niciunul" else visited.joinToString()} · ${if(exact)"selecție exactă" else "selecție neconfirmată"}",uiMuted,12f)
+            val before=Regex("pondere=(-?\\d+(?:\\.\\d+)?)").find(block)?.groupValues?.get(1)?.toDoubleOrNull()
+            val delta=deltaLine.substringAfter("Δ pondere ").substringBefore(" ·").toDoubleOrNull()
+            if(before!=null&&delta!=null)uiText(parent,"Pondere înainte / după (aprox.): %.4f → %.4f · Δ %+.4f".format(java.util.Locale.US,before,before+delta,delta),if(delta>=0)uiGreen else uiRed,12f)
+            if(comparisonAdvanced)uiText(parent,lines.drop(2).joinToString("\n"),uiMuted,11f)
+        }
+        if(blocks.size>12)uiButton(parent,if(comparisonAll)"Arată primii 12 agenți" else "Arată toți cei ${blocks.size} agenți"){comparisonAll=!comparisonAll;showTab()}
+    }
     private fun showNetworkReport(){
         val g=engine.game;val rows=archive.draws;val n=if(live.trainedUntil!=null)live.engine.agents.size else lab.engine.agents.size
         val c=card(panel,"Optimizare · ${gameName(g)}",uiBlue)
@@ -300,10 +334,23 @@ class MainActivity:Activity(){
             graph.addView(object:View(this@MainActivity){val p=Paint(3);override fun onDraw(canvas:Canvas){super.onDraw(canvas);val left=dp(38).toFloat();val right=width-dp(10).toFloat();val bottom=height-dp(20).toFloat();val top=dp(12).toFloat();if(right<=left||bottom<=top)return;val ymax=maxOf(0.20,lines.flatten().maxOrNull()?:0.20)*1.1;fun y(v:Double):Float { return (bottom-(bottom-top)*v/ymax).toFloat() }
                 val dx=(right-left)/5; p.strokeWidth=dp(1).toFloat();p.textSize=dp(10).toFloat();p.textAlign=Paint.Align.LEFT;for(k in 0..4){val v=ymax*k/4;p.color=Color.DKGRAY;canvas.drawLine(left,y(v),right,y(v),p);p.color=uiMuted;canvas.drawText("%.0f%%".format(java.util.Locale.US,v*100),0f,y(v)+dp(4),p)};for(i in lines.indices){p.color=colors[i];p.strokeWidth=dp(2).toFloat();lines[i].zipWithNext().forEachIndexed{j,(a,b)->canvas.drawLine(left+j*dx,y(a),left+(j+1)*dx,y(b),p)};lines[i].forEachIndexed{j,v->canvas.drawCircle(left+j*dx,y(v),dp(3).toFloat(),p)}}}},LinearLayout.LayoutParams(-1,dp(200)))
         }
+        val timeline=prefs.getString(NetworkReports.key(g,"timeline"),"").orEmpty().lines().map{it.split('|')}.filter{r->r.size==7&&r.drop(4).all{v->v.toDoubleOrNull()?.let{it.isFinite()&&it in 0.0..1.0}==true}}
+        if(timeline.isNotEmpty()){
+            val t=card(panel,"Istoric comparații · ${timeline.size} date")
+            uiText(t,"Medii pe 120 runde · ultimele 60 comparații · albastru 9 / portocaliu 27 / verde 81",uiMuted,12f)
+            if(timeline.size>1)t.addView(object:View(this@MainActivity){private val p=Paint(3);override fun onDraw(canvas:Canvas){super.onDraw(canvas);val vals=timeline.map{r->r.drop(4).map{it.toDouble()}};val left=dp(30).toFloat();val right=width-dp(8).toFloat();val bottom=height-dp(10).toFloat();val top=dp(10).toFloat();if(right<=left||bottom<=top)return;val ymax=maxOf(.15,vals.flatten().maxOrNull()?:.15)*1.1;fun y(v:Double):Float=(bottom-(bottom-top)*v/ymax).toFloat()
+                val dx=(right-left)/(vals.size-1);val colors=listOf(uiBlue,uiAmber,uiGreen);p.textSize=dp(10).toFloat();p.textAlign=Paint.Align.LEFT
+                for(k in 0..3){val value=ymax*k/3;p.color=Color.DKGRAY;p.strokeWidth=1f;canvas.drawLine(left,y(value),right,y(value),p);p.color=uiMuted;canvas.drawText("%.0f%%".format(java.util.Locale.US,value*100),0f,y(value)+dp(3),p)}
+                for(i in 0..2){p.color=colors[i];p.strokeWidth=dp(2).toFloat();for(j in 1 until vals.size)canvas.drawLine(left+(j-1)*dx,y(vals[j-1][i]),left+j*dx,y(vals[j][i]),p)}
+            }},LinearLayout.LayoutParams(-1,dp(140)))
+            timeline.takeLast(5).asReversed().forEach{r->uiText(t,"${r[0]} · referință ${r[1]} · susținută ${r[2]} · ${r.drop(4).joinToString(" / "){pct(it.toDouble())}}",uiMuted,12f)}
+        }
         val detailCard=card(panel,"Ultima extragere · trasee și modificări")
         uiText(detailCard,"Δ = alegere minus numărul real cel mai apropiat; ambele semne la egalitate. Traseele aparțin replay-ului, nu agenților Live. Apropierea nu schimbă scorul.",uiMuted,13f)
         for(size in NetworkComparison.sizes)uiButton(detailCard,"${if(comparisonDetail==size)"● " else ""}$size agenți · vezi traseele"){comparisonDetail=size;showTab()}
-        uiText(detailCard,prefs.getString(NetworkReports.key(g,"detail-$comparisonDetail"),"—")?:"—",Color.WHITE,12f)
+        uiText(detailCard,"Nod verde: număr real traversat · muchie verde/roșie: pondere crescută/scăzută.",uiMuted,12f)
+        uiButton(detailCard,if(comparisonAdvanced)"Ascunde analiza matematică" else "Analiză matematică avansată"){comparisonAdvanced=!comparisonAdvanced;showTab()}
+        showCompactTraces(detailCard,prefs.getString(NetworkReports.key(g,"detail-$comparisonDetail"),"—")?:"—",rows.lastOrNull())
     }
     private fun showTab(){if(!::panel.isInitialized)return;panel.removeAllViews();main.visibility=if(tab==0)View.VISIBLE else View.GONE
         fun text(s:String){val color=when{ s.startsWith("SECURITATE")||s.startsWith("AUDIT")||s.startsWith("INTEGRITATE")||s.startsWith("STRATEGII")->uiBlue;s.startsWith("Eroare")||s.startsWith("Offline")->uiRed;s.startsWith("Antrenament complet")||s.startsWith("Sesiune salvată")->uiGreen;else->Color.WHITE};uiText(panel,s,color,14f)}
@@ -392,18 +439,18 @@ class MainActivity:Activity(){
                 b("Preia experiența din istoric (prima sesiune)"){try{require(archive.draws.isNotEmpty()&&!training&&lab.lastDate==archive.draws.lastOrNull()?.date);live.adopt(lab);saveLab(live,"live");render();showTab()}catch(e:Exception){Toast.makeText(this,"Antrenează întâi istoricul complet; Live trebuie să fie fără sesiuni active.",Toast.LENGTH_LONG).show()}}
                 b("Deschide antrenamentul istoric"){go(4)}
             }
-            val extraValues=live.extra.agents.mapNotNull{it.last?.number?.let{n->live.extra.display(n)}}
             val groups=live.pendingSets
             if(live.target!=null){
-                text("SESIUNE FIXATĂ · ${groups.size} seturi · Extra comun · ${live.engine.agents.size} agenți principali")
+                text("SESIUNE FIXATĂ · ${groups.size} seturi · ${live.engine.agents.size} agenți principali + ${live.extra.agents.size} extra")
+                savedState(panel,engine.game,"live")
                 if(groups.isEmpty())text("Niciun set eligibil sau sesiune veche. Nu se modifică retroactiv.")
-                groups.forEachIndexed{i,values->val c=card(panel,"Set ${i+1}");chips(c,values,Color.WHITE);uiText(c,"Extra comun",uiAmber,12f,true);chips(c,extraValues,uiAmber)}
+                groups.forEachIndexed{i,values->val c=card(panel,"Set ${i+1}");chips(c,values,Color.WHITE);uiText(c,if(live.pendingExtraSets.isEmpty())"Extra comun · sesiune veche" else "Extra",uiAmber,12f,true);chips(c,live.extraForSet(i),uiAmber);live.pendingMapScores.getOrNull(i)?.let{uiText(c,"Scor intern al hărții: %.4f · nu este probabilitate".format(java.util.Locale.US,it),uiMuted,12f)}}
             }else{
-                text("Configurare următoare sesiune · 1–100 seturi (în limita combinațiilor disponibile)")
+                text("Alege numărul de seturi pentru experiment: 1–100. Sistemul folosește hărțile, traseele și statisticile agenților, cu diversificare.")
                 val limitInput=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText(prefs.getInt("setLimit-${engine.game}",5).toString());hint="Număr de seturi 1–100"};panel.addView(limitInput)
                 b("Salvează numărul pentru următoarea sesiune"){val n=limitInput.text.toString().toIntOrNull();if(n!=null&&n in 1..100){prefs.edit().putInt("setLimit-${engine.game}",n).apply();Toast.makeText(this,"Configurare salvată",Toast.LENGTH_SHORT).show()}else Toast.makeText(this,"Valoare între 1 și 100",Toast.LENGTH_SHORT).show()}
-                val date=EditText(this).apply{hint="Data viitoare AAAA-LL-ZZ";setText(nextDate(engine.game).toString())};panel.addView(date)
-                b("Generează și salvează seturile experimentale"){try{val d=java.time.LocalDate.parse(date.text.toString());val n=limitInput.text.toString().toInt();require(n in 1..100&&d>java.time.LocalDate.now()&&validDay(engine.game,d)&&live.trainedUntil!=null&&archive.draws.isNotEmpty()&&!SyncStore.hasValidation());require(d==ExperimentTools.automaticTarget(engine.game,java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Berlin")),archive.draws.last().date)){"Arhivă neactualizată sau dată neeligibilă"};prefs.edit().putInt("setLimit-${engine.game}",n).apply();live.prepare(d,archive.draws,n,filterPatterns);saveLab(live,"live");Toast.makeText(this,"Salvat: ${live.pendingSets.size}/$n seturi · ${live.engine.agents.size} agenți",Toast.LENGTH_LONG).show();render();showTab()}catch(e:Exception){Toast.makeText(this,"Nu s-a pregătit sesiunea: ${e.message?:"verifică arhiva, data și memoria Live"}",Toast.LENGTH_LONG).show()}}
+                val date=EditText(this).apply{hint="Data viitoare AAAA-LL-ZZ";setText((ExperimentTools.automaticTarget(engine.game,java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Berlin")),archive.draws.lastOrNull()?.date?:java.time.LocalDate.MIN)?:nextDate(engine.game)).toString())};panel.addView(date)
+                b("START · Generează și salvează seturile"){try{startSession(java.time.LocalDate.parse(date.text.toString()),limitInput.text.toString().toInt())}catch(e:Exception){Toast.makeText(this,"Sesiune: ${e.message?:"verifică data și numărul de seturi"}",Toast.LENGTH_LONG).show()}}
             }
             b("Actualizează rezultate"){sync()};b("Setări automatizare și filtre"){go(14)}
             live.setHistory.lastOrNull()?.let{text("ULTIMA EVALUARE\n$it")}
@@ -468,7 +515,34 @@ class MainActivity:Activity(){
             prefs.edit().remove("sandboxHash-$g").remove("sandbox-$g").remove("rollbackFile-$g").putInt("desired-$g",9).apply();engine=load(g);loadExtra(g);loadArchive();loadLabs();selected=0;remaining=0;render();showTab();Toast.makeText(this,"JSON restaurat; copia anterioară salvată",Toast.LENGTH_LONG).show();ExternalVault.request(this)
         }catch(e:Exception){logError(e);Toast.makeText(this,"Import JSON: ${e.message}",Toast.LENGTH_LONG).show()}finally{backupInProgress=false;SyncStore.foreground={g,rows->applyIncoming(g,rows)};SyncStore.stateChanged={g->if(engine.game==g){live=SyncStore.readLive(this,g);render();if(tab==5||tab==13)showTab()}};handler.removeCallbacks(autoSync);handler.postDelayed(autoSync,2000)}
     }
-    private fun trainHistory(limit:Int){if(training)return;val current=lab;val rows=archive.draws;val start=rows.count{current.lastDate!=null&&it.date<=current.lastDate};val count=minOf(limit,rows.size-start);if(count<=0&&(rows.size<240||Session.remaining(current,rows)>0||prefs.getString("sandboxHash-${current.game}",null)==("v24:"+Research.digest(rows)))){Toast.makeText(this,Session.status(current,rows),Toast.LENGTH_LONG).show();return};val clone=java.io.ByteArrayOutputStream().let{current.save(it);Lab.restore(current.game,it.toByteArray().inputStream())};training=true;SyncStore.historyForegroundBusy=true;trainingStop=false;trainingProgress=0;trainingTotal=count;showTab();Thread{try{for(i in start until start+count){if(trainingStop)break;clone.step(rows[i],rows.subList(0,i));trainingProgress=i-start+1;if(trainingProgress%25==0){saveLab(clone,"history");runOnUiThread{if(engine.game==clone.game){lab=readLab(clone.game,"history");if(tab==4)showTab() else if(tab==0&&viewMode==1)render()}}}};if(!trainingStop&&clone.lastDate==rows.lastOrNull()?.date){
+    private fun startSession(date:java.time.LocalDate,n:Int){
+        require(n in 1..100){"Alege între 1 și 100 de seturi"}
+        require(!training&&!syncing&&!backupInProgress&&!SyncStore.hasValidation()){"Sistem ocupat; repetă după terminarea operației"}
+        val g=engine.game;val rows=archive.draws;require(rows.isNotEmpty()){"Actualizează baza"}
+        val expected=ExperimentTools.automaticTarget(g,java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Berlin")),rows.last().date)
+        require(date==expected){"Arhivă neactualizată sau dată neeligibilă; actualizează rezultatele"}
+        val active=SyncStore.readLive(this,g)
+        if(active.target!=null){live=active;render();showTab();return}
+        require(synchronized(labReadErrors){labReadErrors["$g-history"]==null&&labReadErrors["$g-live"]==null}){"Memorie necitibilă; recuperează copia salvată"}
+        prefs.edit().putInt("setLimit-$g",n).apply()
+        if(active.trainedUntil==null){
+            val history=readLab(g,"history");require(synchronized(labReadErrors){labReadErrors["$g-history"]==null}){"Memorie istorică necitibilă"}
+            lab=history
+            val needsTraining=Session.remaining(history,rows)>0
+            val needsValidation=rows.size>=241&&prefs.getString("sandboxHash-$g",null)!=("v24:"+Research.digest(rows))
+            if(needsTraining||needsValidation){
+                go(4);trainHistory(if(needsTraining)Int.MAX_VALUE else 0){
+                    if(engine.game==g&&!isFinishing&&!isDestroyed){go(5);try{startSession(date,n)}catch(e:Exception){Toast.makeText(this,"Sesiune: ${e.message}",Toast.LENGTH_LONG).show()}}
+                };return
+            }
+            active.adopt(history)
+            prefs.edit().putInt("desired-$g",active.engine.agents.size).apply()
+        }
+        active.prepare(date,rows,n,filterPatterns);check(active.pendingSets.size==n)
+        saveLab(active,"live");live=active;render();showTab();screenScroll.post{screenScroll.scrollTo(0,0)}
+        Toast.makeText(this,"Salvat local: $n seturi · ${live.engine.agents.size} agenți principali + ${live.extra.agents.size} extra",Toast.LENGTH_LONG).show()
+    }
+    private fun trainHistory(limit:Int,after:(()->Unit)?=null){if(training)return;val current=lab;val rows=archive.draws;val start=rows.count{current.lastDate!=null&&it.date<=current.lastDate};val count=minOf(limit,rows.size-start);if(count<=0&&(rows.size<240||Session.remaining(current,rows)>0||prefs.getString("sandboxHash-${current.game}",null)==("v24:"+Research.digest(rows)))){Toast.makeText(this,Session.status(current,rows),Toast.LENGTH_LONG).show();return};val clone=java.io.ByteArrayOutputStream().let{current.save(it);Lab.restore(current.game,it.toByteArray().inputStream())};training=true;SyncStore.historyForegroundBusy=true;trainingStop=false;trainingProgress=0;trainingTotal=count;showTab();Thread{try{for(i in start until start+count){if(trainingStop)break;clone.step(rows[i],rows.subList(0,i));trainingProgress=i-start+1;if(trainingProgress%25==0){saveLab(clone,"history");runOnUiThread{if(engine.game==clone.game){lab=readLab(clone.game,"history");if(tab==4)showTab() else if(tab==0&&viewMode==1)render()}}}};if(!trainingStop&&clone.lastDate==rows.lastOrNull()?.date){
             val hash="v24:"+Research.digest(rows);val key="sandboxHash-${clone.game}"
             if(prefs.getString(key,null)!=hash){
                 val size=clone.engine.agents.size;val review=EvolutionController.review(clone.game,clone.history,size,clone.engine.round)
@@ -476,7 +550,7 @@ class MainActivity:Activity(){
                 val result=NetworkReports.validate(this,clone.game,rows,size,candidate,cancel={trainingStop})
                 if(!trainingStop){if(result.accepted&&result.model!=null){val snapshot=AtomicFile(java.io.File(filesDir,"history-generation-${clone.game}-${System.currentTimeMillis()}.bin"));SyncStore.write(snapshot){clone.save(it)};clone.engine.installValidated(result.model)};prefs.edit().putString("sandbox-${clone.game}",result.reason+if(result.accepted)" · scoruri generație nouă de la zero" else "").putString(key,hash).apply()}
             }
-        };saveLab(clone,"history");runOnUiThread{Toast.makeText(this,"Memorie istorică salvată local · ${clone.game}",Toast.LENGTH_LONG).show();training=false;SyncStore.historyForegroundBusy=false;if(engine.game==clone.game){lab=readLab(clone.game,"history");if(tab==4||tab==6)showTab() else if(tab==0&&viewMode==1)render()}}}catch(e:Exception){runOnUiThread{training=false;SyncStore.historyForegroundBusy=false;Toast.makeText(this,"Eroare istoric: ${e.message}",Toast.LENGTH_LONG).show();if(tab==4)showTab()}}}.start()}
+        };saveLab(clone,"history");runOnUiThread{Toast.makeText(this,"Memorie istorică salvată local · ${clone.game}",Toast.LENGTH_LONG).show();training=false;SyncStore.historyForegroundBusy=false;if(engine.game==clone.game){lab=readLab(clone.game,"history");if(tab==4||tab==6)showTab() else if(tab==0&&viewMode==1)render()};if(!trainingStop&&clone.lastDate==rows.lastOrNull()?.date)after?.invoke()}}catch(e:Exception){runOnUiThread{training=false;SyncStore.historyForegroundBusy=false;Toast.makeText(this,"Eroare istoric: ${e.message}",Toast.LENGTH_LONG).show();if(tab==4)showTab()}}}.start()}
     private fun validDay(g:Game,d:java.time.LocalDate)=if(g==Game.EURO)d.dayOfWeek.value in listOf(2,5) else d.dayOfWeek.value in listOf(3,6)
     private fun nextDate(g:Game):java.time.LocalDate{var d=java.time.LocalDate.now().plusDays(1);while(!validDay(g,d))d=d.plusDays(1);return d}
     private var training=false
