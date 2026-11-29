@@ -21,9 +21,9 @@ class MainActivity:Activity(){
     private lateinit var screenScroll:ScrollView
     private lateinit var gamePicker:Spinner
     private lateinit var viewPicker:Spinner
-    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.6 (arhivat)","Statistical Edition 3.7")
+    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.6 (arhivat)","Statistical Edition 3.8","Tablou statistic","Eurojackpot")
     private fun go(page:Int,remember:Boolean=true){
-        if(page !in pageNames.indices)return
+        if(page !in listOf(2,13,14,18,19,20))return
         if(tab!=page&&remember){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0)}
         tab=page;tabs.setSelection(page);showTab();ExternalVault.request(this);screenScroll.post{screenScroll.scrollTo(0,0)}
     }
@@ -176,7 +176,7 @@ class MainActivity:Activity(){
     private fun labFile(g:Game,kind:String)=AtomicFile(java.io.File(filesDir,"lab-$kind-${g.name}.bin"))
     @Synchronized private fun readLab(g:Game,kind:String)=try{labFile(g,kind).openRead().use{Lab.restore(g,it)}.also{ synchronized(labReadErrors){labReadErrors.remove("$g-$kind")} }}catch(e:java.io.FileNotFoundException){Lab(g)}catch(e:Exception){synchronized(labReadErrors){labReadErrors["$g-$kind"]=e.message?:"Citire eșuată"};logError(e);Lab(g)}
     @Synchronized private fun saveLab(l:Lab,kind:String){val f=labFile(l.game,kind);val o=f.startWrite();try{l.save(o);f.finishWrite(o);ExternalVault.request(this)}catch(e:Exception){f.failWrite(o);throw e}}
-    private fun resolveLive(){val target=live.target ?: return;val row=archive.draws.firstOrNull{it.date==target} ?: return;if(live.resolve(row)){saveLab(live,"live");SyncStore.evolve(this,live)}}
+    private fun resolveLive(){if(prefs.getBoolean("statistical-edition-v37",false))return;val target=live.target ?: return;val row=archive.draws.firstOrNull{it.date==target} ?: return;if(live.resolve(row)){saveLab(live,"live");SyncStore.evolve(this,live)}}
     private fun loadLabs(){lab=readLab(engine.game,"history");live=readLab(engine.game,"live");resolveLive()}
     private var cursor=0
     private var syncing=false
@@ -216,13 +216,13 @@ class MainActivity:Activity(){
         val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(12,18,26))};val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(4))};shell.addView(header);val scroll=ScrollView(this).apply{addView(root);isFillViewport=true};screenScroll=scroll;shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);shell.setOnApplyWindowInsetsListener{v,i->if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom)};i}
         fun label(s:String)=TextView(this).apply{text=s;textSize=16f;setTextColor(Color.WHITE)}
         fun button(s:String,action:()->Unit){controls.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);minHeight=dp(48);minimumHeight=dp(48);setPadding(8,8,8,8);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        header.addView(label("NEUROPROBABILITY / 3.7").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
+        header.addView(label("NEUROPROBABILITY / 3.8").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
         fun navRow(parent:LinearLayout,items:List<Pair<String,()->Unit>>){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((name,action) in items){row.addView(Button(this).apply{text=name;textSize=12f;setAllCaps(false);minHeight=dp(44);minimumHeight=dp(44);setPadding(dp(3),0,dp(3),0);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(48),1f))};parent.addView(row)}
-        navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Meniu" to {android.app.AlertDialog.Builder(this).setTitle("Navigare").setItems(pageNames.toTypedArray()){_,which->go(which)}.show()}))
+        navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Setări" to {go(14)}))
         val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};shell.addView(bottom)
-        navRow(bottom,listOf("Agenți" to {go(0)},"Sesiuni" to {go(5)},"Statistici" to {go(1)},"Setări" to {go(14)}))
+        navRow(bottom,listOf("Extrageri" to {go(2)},"Statistici" to {go(19)},"Eurojackpot" to {go(20)}))
         val mode=Spinner(this);gamePicker=mode;mode.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Eurojackpot 5/50","Lotto 6/49"));mode.setSelection(if(engine.game==Game.EURO)0 else 1);header.addView(mode);mode.visibility=View.GONE
-        tabs=Spinner(this);tabs.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,pageNames);tabs.setSelection(tab);header.addView(tabs)
+        tabs=Spinner(this);tabs.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,pageNames);tabs.setSelection(tab);header.addView(tabs);tabs.visibility=View.GONE
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(panel);main=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(main)
         val views=Spinner(this);viewPicker=views;views.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Simulation · hartă","Historical · hartă","Live · hartă"));main.addView(views)
         stats=label("").apply{setTextColor(uiBlue);textSize=14f;setPadding(dp(10),dp(8),dp(10),dp(8));background=rounded(Color.rgb(22,35,46))};main.addView(stats)
@@ -261,12 +261,13 @@ class MainActivity:Activity(){
         button("Resetare"){android.app.AlertDialog.Builder(this).setMessage("Ștergi memoria acestui mod?").setNegativeButton("Nu",null).setPositiveButton("Da"){_,_->remaining=0;pause();engine=Engine(engine.game);simExtra=ExtraPool(engine.game);simExtraDraw=emptySet();selectedExtra=-1;cursor=0;prefs.edit().remove("last-history-${engine.game}").apply();selected=0;save();render()}.show()}
         views.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){viewMode=pos;selected=0;selectedExtra=-1;render()}}
 
-        tabs.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){if(tab!=pos){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0);tab=pos;showTab();scroll.post{scroll.scrollTo(0,0)}}}}
+        tabs.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){if(pos in listOf(2,13,14,18,19,20)&&tab!=pos){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0);tab=pos;showTab();scroll.post{scroll.scrollTo(0,0)}}}}
         render();showTab()
     }
     override fun onStart(){super.onStart();SyncStore.uiActive=true;if(!backupInProgress){SyncStore.foreground={g,rows->applyIncoming(g,rows)};SyncStore.stateChanged={g->if(engine.game==g){live=SyncStore.readLive(this,g);render();if(tab==5||tab==13)showTab()}};loadArchive();loadLabs();prepareAutomatic(live,archive);render();showTab();handler.removeCallbacks(autoSync);handler.post(autoSync);ExternalVault.request(this)}}
     override fun onStop(){super.onStop();SyncStore.uiActive=false;SyncStore.foreground=null;SyncStore.stateChanged=null;trainingStop=true;handler.removeCallbacks(autoSync);pause()}
     private fun render(){
+        if(prefs.getBoolean("statistical-edition-v37",false))return
         val row=archive.draws.lastOrNull();val e=shownEngine();val extra=shownExtra();selected=selected.coerceIn(0,e.agents.lastIndex);if(selectedExtra !in extra.agents.indices)selectedExtra=-1
         controls.visibility=if(viewMode==0)View.VISIBLE else View.GONE;otherControls.visibility=if(viewMode==0)View.GONE else View.VISIBLE;otherControls.text=if(viewMode==1)"Deschide Learning" else "Deschide Live / Extra"
         stats.text="${modeLabel()} · Runde: ${e.round} · Agenți: ${e.agents.size} + ${extra.agents.size}\nBază: ${row?.date?:"—"}\nPrincipale: ${fmt(row?.numbers?:emptySet())}\nExtra: ${fmt(row?.extra?:emptySet())}\n"+when(viewMode){1->"Evaluare istorică: ${lab.lastDate?:"—"} | ${fmt(e.lastDraw)}";2->"Țintă Live: ${live.target?:"—"} | Ultima evaluare: ${live.lastDate?:"—"}";else->"Ultima simulare: ${fmt(engine.lastDraw)} | Extra: ${fmt(simExtraDraw)}\nRămase: $remaining"}+(if(e.agents.size>e.game.size)"\nGrupuri de selecții · suprapuneri între grupuri" else "")
@@ -282,8 +283,8 @@ class MainActivity:Activity(){
     private fun archiveFile(g:Game)=AtomicFile(java.io.File(filesDir,"draws-${g.name}.csv"))
     private fun persist(a:Archive){val f=archiveFile(a.game);val out=f.startWrite();try{out.write(a.csv().toByteArray());f.finishWrite(out);ExternalVault.request(this)}catch(e:Exception){f.failWrite(out);throw e}}
     private fun readArchive(g:Game):Archive{val a=Archive(g);try{archiveFile(g).openRead().bufferedReader().use{a.merge(a.parse(it.readText()))}}catch(e:java.io.FileNotFoundException){};return a}
-    private fun applyIncoming(g:Game,rows:List<Draw>){SyncStore.ingest(this,g,rows);if(g==Game.LOTTO)runCatching{statisticalRefresh(SyncStore.readArchive(this,g).draws)}.onFailure{logError(it)};if(engine.game==g){archive=SyncStore.readArchive(this,g);live=SyncStore.readLive(this,g);reindex();render()};if(tab==3||tab==5||tab==13||tab==16||tab==18)showTab()}
-    private fun sync(){if(syncing||backupInProgress)return;syncing=true;if(tab==3)showTab();Thread{for(g in Game.values()){try{val a=Archive(g);a.merge(a.parse(BackgroundSync.download(g),true));val incoming=a.draws;runOnUiThread{try{val callback=SyncStore.foreground;if(callback!=null)callback(g,incoming) else SyncStore.ingest(this,g,incoming)}catch(e:Exception){prefs.edit().putString("status-$g","Eroare: ${e.message}").apply()}}}catch(e:Exception){runOnUiThread{prefs.edit().putString("status-$g","Offline / ${e.message}").apply()}}};runOnUiThread{syncing=false;if(tab==3||tab==5||tab==13||tab==18)showTab()}}.start()}
+    private fun applyIncoming(g:Game,rows:List<Draw>){SyncStore.ingest(this,g,rows);if(g==Game.LOTTO)runCatching{statisticalRefresh(SyncStore.readArchive(this,g).draws)}.onFailure{logError(it)};if(engine.game==g){archive=SyncStore.readArchive(this,g);live=SyncStore.readLive(this,g);reindex();render()};if(tab in listOf(2,13,18,19,20))showTab()}
+    private fun sync(only:Game=Game.LOTTO){if(syncing||backupInProgress)return;syncing=true;if(tab==3)showTab();Thread{for(g in listOf(only)){try{val a=Archive(g);a.merge(a.parse(BackgroundSync.download(g),true));val incoming=a.draws;runOnUiThread{try{val callback=SyncStore.foreground;if(callback!=null)callback(g,incoming) else SyncStore.ingest(this,g,incoming)}catch(e:Exception){prefs.edit().putString("status-$g","Eroare: ${e.message}").apply()}}}catch(e:Exception){runOnUiThread{prefs.edit().putString("status-$g","Offline / ${e.message}").apply()}}};runOnUiThread{syncing=false;if(tab in listOf(2,13,18,19,20))showTab()}}.start()}
     private fun localTime(raw:String?):String=try{java.time.Instant.parse(raw).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm:ss"))}catch(e:Exception){"—"}
     private var comparisonDetail=9
     private var comparisonAdvanced=false
@@ -404,50 +405,88 @@ class MainActivity:Activity(){
     private var statisticalKey:Pair<List<Draw>,List<StatisticalEdition.Agent>>?=null
     private var statisticalResults:List<StatisticalEdition.Result> = emptyList()
     private var statisticalTable:StatisticalEdition.Table?=null
-    private var statisticalDetails=false
-    private fun statisticalAgents():List<StatisticalEdition.Agent> = (1..prefs.getInt("stat37-agents",6).coerceIn(6,StatisticalEdition.MAX_AGENTS)).map{id->
+    private fun statWindow()=prefs.getInt("stat38-window",100).let{if(it==50)50 else 100}
+    private fun statStarted()=prefs.getBoolean("stat38-started",false)
+    private fun statFormat(x:Double)=String.format(java.util.Locale.US,"%.2f",x)
+    private fun statRate(e:StatisticalEdition.Evidence)=if(e.trials==0)"— (0 observații)" else "${e.hits}/${e.trials} (${statFormat(100.0*e.hits/e.trials)}%)"
+    private fun statisticalAgents():List<StatisticalEdition.Agent> = (1..prefs.getInt("stat37-agents",6).coerceIn(5,StatisticalEdition.MAX_AGENTS)).map{id->
         val a=StatisticalEdition.defaultAgent(id);val v=prefs.getString("stat37-weights-$id",null)?.split(',')?.mapNotNull{it.toDoubleOrNull()};if(v?.size==5)runCatching{a.copy(weights=StatisticalEdition.Weights.from(v))}.getOrDefault(a) else a
     }
     private fun statisticalRefresh(rows:List<Draw>){
-        if(rows.size<100)return
-        val mainRows=rows.takeLast(100).map{Draw(it.date,it.numbers)};val agents=statisticalAgents();val key=mainRows to agents
+        if(!statStarted()||rows.size<statWindow())return
+        val mainRows=StatisticalEdition.select(rows,statWindow()).map{Draw(it.date,it.numbers)};val agents=statisticalAgents();val key=mainRows to agents
         if(statisticalKey==key)return
-        val t=StatisticalEdition.Table(mainRows);val results=agents.map{t.generate(it)}
-        // Evaluate only the actually stored previous snapshot, against the first later draw.
+        val t=StatisticalEdition.Table(mainRows,statWindow());val results=agents.map{t.generate(it)}
+        val oldContext=prefs.getString("stat38-last-context",null)?.let{runCatching{java.time.LocalDate.parse(it)}.getOrNull()}
+        if(oldContext!=null&&t.end>oldContext){val fresh=rows.filter{it.date>oldContext};prefs.edit().putString("stat38-new-draws","${fresh.size} extrageri noi de la $oldContext. Ultimele: "+fresh.takeLast(10).joinToString("\n"){d->"${d.date}: ${d.numbers.sorted().joinToString()}"}).apply()}
         val pending=prefs.getString("stat37-pending",null)
         if(pending!=null){val lines=pending.lines();val date=runCatching{java.time.LocalDate.parse(lines.first())}.getOrNull();val next=if(date==null)null else rows.firstOrNull{it.date>date}
-            if(next!=null){val evaluated=lines.drop(1).mapNotNull{l->val p=l.split(':');if(p.size!=3)null else {val nums=p[2].split(',').mapNotNull{it.toIntOrNull()};"A${p[0]} · set ${p[1]}: ${nums.count{it in next.numbers}}/6"}};prefs.edit().putString("stat37-last-evaluation","Bază $date → extragere ${next.date}\n${evaluated.joinToString("\n")}").apply()}}
+            if(next!=null){val evaluated=lines.drop(1).mapNotNull{l->val p=l.split(':');if(p.size!=3)null else {val nums=p[2].split(',').mapNotNull{it.toIntOrNull()};"A${p[0]} · set ${p[1]}: ${nums.count{it in next.numbers}}/6 · confirmate ${nums.filter{it in next.numbers}.joinToString().ifEmpty{"—"}} · neconfirmate ${nums.filter{it !in next.numbers}.joinToString().ifEmpty{"—"}}"}};prefs.edit().putString("stat37-last-evaluation","Bază $date → extragere ${next.date}: ${next.numbers.sorted().joinToString()}\n${evaluated.joinToString("\n")}").apply()}}
         val snapshot=buildString{appendLine(t.end);results.forEach{a->a.tickets.forEachIndexed{i,b->appendLine("${a.agent.id}:${i+1}:${b.numbers.joinToString(",")}")}}}.trimEnd()
-        prefs.edit().putString("stat37-pending",snapshot).apply();statisticalKey=key;statisticalTable=t;statisticalResults=results
+        prefs.edit().putString("stat37-pending",snapshot).putString("stat38-last-context",t.end.toString()).apply();statisticalKey=key;statisticalTable=t;statisticalResults=results
+    }
+    private fun statTable(parent:LinearLayout,t:StatisticalEdition.Table,full:Boolean){
+        val box=card(parent,"Tablou comun · ${t.window} extrageri",uiGreen)
+        uiText(box,"${t.start} → ${t.end}\n${t.window*6} apariții principale · ${t.window*15} perechi · ${t.window*20} tripleți",uiMuted,13f)
+        for(cat in StatisticalEdition.categories.reversed()){val ns=t.stats.values.filter{it.category==cat}.sortedByDescending{it.counts.last()};uiText(box,"${tempLabel(cat)} (${ns.size})",tempColor(cat),14f,true);uiText(box,ns.joinToString(" · "){"${it.number} (${it.counts.last()})"}.ifEmpty{"—"},tempColor(cat),12f)}
+        uiText(box,"Structuri termice observate înainte de fiecare extragere (primele 10 = context)",uiBlue,13f,true)
+        t.topCompositions().take(if(full)30 else 3).forEach{(v,n)->uiText(box,"${StatisticalEdition.describeComposition(v)} : $n/${t.thermalSamples}",uiMuted,12f)}
+        if(full){uiText(box,"Număr | ${t.activeWindows.joinToString(" / ")} | absență | categorie",uiBlue,13f,true)
+            t.stats.values.sortedByDescending{it.counts.last()}.forEach{s->val e=t.gapEvidence(s.number);uiText(box,"${s.number} | ${s.counts.joinToString(" / ")} | ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} | ${s.category} · ${statFormat(s.observedPercent)}%\nReveniri după absență ${e.bin}: ${statRate(e.own)} · grup ${statRate(e.pooled)}",tempColor(s.category),12f)}
+            uiText(box,"Perechi · top 20",uiBlue,14f,true);t.topPairs().take(20).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/${t.window}",uiMuted,12f)}
+            uiText(box,"Tripleți · top 20",uiBlue,14f,true);t.topTriples().take(20).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/${t.window}",uiMuted,12f)}
+            for((name,d) in t.distributions()){uiText(box,name,uiBlue,13f,true);uiText(box,d.entries.joinToString(" · "){"${it.key}: ${it.value}"},uiMuted,12f)}
+            uiText(box,"Absența nu obligă un număr să reapară. Ratele de revenire sunt observații din fereastra selectată; la eșantioane mici contribuția este regularizată către referința 6/49.",uiMuted,12f)
+        }else uiButton(box,"Deschide tabelul complet"){go(19)}
     }
     private fun statisticalPage(){
-        if(engine.game!=Game.LOTTO){uiText(panel,"Modul statistic disponibil numai pentru Lotto 6/49");uiButton(panel,"Lotto 6/49"){selectGame(Game.LOTTO)};return}
-        val c=card(panel,"Lotto 6/49 · Statistical Edition 3.7",uiGreen)
-        uiText(c,"Un tablou comun · 2 seturi / agent · fără comunicare sau antrenament istoric",uiMuted,13f)
-        uiButton(c,if(syncing)"Actualizare în curs" else "Actualizează arhiva reală"){sync()}
-        if(archive.draws.size<100){uiText(c,"Sunt necesare minimum 100 de extrageri. Disponibile: ${archive.draws.size}",uiAmber);return}
+        val c=card(panel,"Lotto 6/49 · Statistical Edition 3.8",uiGreen)
+        uiText(c,"Sursa locală: ${archive.draws.lastOrNull()?.date?:"—"} · ${archive.draws.size} extrageri disponibile",uiMuted,13f)
+        uiText(c,"Selectează fereastra statistică comună",Color.WHITE,14f,true)
+        val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};c.addView(row)
+        for(n in listOf(50,100)){row.addView(Button(this).apply{text=if(statWindow()==n)"✓ $n extrageri" else "$n extrageri";setAllCaps(false);setOnClickListener{prefs.edit().putInt("stat38-window",n).apply();statisticalKey=null;showTab()}},LinearLayout.LayoutParams(0,-2,1f))}
+        uiButton(c,if(syncing)"START · date locale (sincronizare în curs)" else "START · calculează pronosticurile"){prefs.edit().putBoolean("stat38-started",true).apply();statisticalKey=null;showTab();sync()}
+        uiButton(c,"Ultimele extrageri / adaugă rezultat"){go(2)}
+        uiButton(c,"Eurojackpot · separat"){go(20)}
+        if(archive.draws.size<statWindow()){uiText(c,"Sunt necesare ${statWindow()} extrageri. Disponibile ${archive.draws.size}.",uiAmber);return}
+        val local=StatisticalEdition.select(archive.draws,statWindow());uiText(c,"Context selectat: ${local.first().date} → ${local.last().date}",Color.WHITE,14f,true)
+        uiText(c,"${statisticalAgents().size} agenți independenți · ${statisticalAgents().size*2} seturi. Fără antrenament sau comunicare.",uiMuted,13f)
+        if(!statStarted()){uiText(c,"Apasă START pentru a calcula și salva pronosticurile. Tabloul poate fi consultat separat.",uiAmber);uiButton(c,"Tablou statistic"){go(19)};return}
         try{statisticalRefresh(archive.draws)}catch(e:Exception){uiText(c,"Eroare statistică: ${e.message}",uiRed);return}
         val t=checkNotNull(statisticalTable);val agents=statisticalResults
-        uiText(c,"Context: ${t.start} – ${t.end} · 100 extrageri\n${agents.size} agenți · ${agents.size*2} seturi experimentale",Color.WHITE,15f,true)
-        uiText(c,"Frecvența observată nu este probabilitate predictivă. Fiecare număr are probabilitatea teoretică 6/49 = 12,24% într-o extragere echitabilă. FR/R/N/C/F = foarte rece/rece/neutru/cald/fierbinte.",uiMuted,12f)
-        if(agents.size<StatisticalEdition.MAX_AGENTS)uiButton(c,"+ Adaugă un agent independent"){prefs.edit().putInt("stat37-agents",agents.size+1).apply();showTab()}
-        uiButton(c,if(statisticalDetails)"Ascunde tabloul comun" else "Vezi tabloul comun: 49 numere, perechi, tripleți"){statisticalDetails=!statisticalDetails;showTab()}
-        if(statisticalDetails){val box=card(panel,"Tablou statistic unic · apariții reale")
-            uiText(box,"Nr. | 10 / 25 / 50 / 100 | absență | categorie",uiMuted,12f)
-            t.stats.values.sortedByDescending{it.counts.last()}.forEach{s->uiText(box,"${s.number} | ${s.counts.joinToString(" / ")} | ${s.gap}${if(s.gap==100)"+" else ""} | ${s.category}",tempColor(s.category),12f)}
-            uiText(box,"Perechi · top 10",uiBlue,14f,true);t.topPairs().take(10).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/100",uiMuted,12f)}
-            uiText(box,"Tripleți · top 10",uiBlue,14f,true);t.topTriples().take(10).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/100",uiMuted,12f)}
-            uiText(box,"Structuri după categoriile actuale (descriptiv)",uiBlue,14f,true);t.topCompositions().take(10).forEach{(v,n)->uiText(box,"${StatisticalEdition.describeComposition(v)} : $n/100",uiMuted,12f)}
+        val log=card(panel,"Jurnal de calcul",uiGreen)
+        uiText(log,"SISTEM · Arhiva locală verificată structural: ${t.window} extrageri, ${t.start} → ${t.end}. Ultima sincronizare: ${localTime(prefs.getString("success-LOTTO",null))}. ${prefs.getString("status-LOTTO", "")}",uiMuted,13f)
+        prefs.getString("stat38-new-draws",null)?.let{uiText(log,"ARHIVĂ · $it",uiGreen,13f)}
+        prefs.getString("stat37-last-evaluation",null)?.let{uiText(log,"EVALUARE · Rezultatul nou comparat cu seturile salvate anterior:\n$it",uiAmber,13f)}
+        uiText(log,"STATISTICĂ · Recalculat tabloul comun: frecvențe, temperaturi, absențe, perechi, tripleți și structuri. Superzahl exclus.",uiGreen,13f)
+        val labels=listOf("Frecvență peste/sub medie","Recent peste/sub medie proprie","Absență ≥8 / sub 8")
+        for(i in labels.indices)uiText(log,"${labels[i]} · ${statRate(t.featureEvidence(i,true))} / ${statRate(t.featureEvidence(i,false))}",uiMuted,12f)
+        statTable(panel,t,false)
+        for(a in agents){val box=card(panel,"A${a.agent.id} · ${a.agent.label}",uiBlue)
+            uiText(box,"Am comparat ${a.candidates} combinații candidate din același tablou. Ponderi efective F / recent / absență / grupuri / structură: ${a.effective.values().joinToString(" / "){statFormat(it)}}",uiMuted,13f)
+            for((i,b) in a.tickets.withIndex()){uiText(box,"Pronostic ${i+1} · scor intern ${statFormat(b.score)}",uiBlue,14f,true);chips(box,b.numbers,Color.WHITE)
+                for((j,n) in b.numbers.withIndex()){val s=t.stats.getValue(n);val e=t.gapEvidence(n);uiText(box,"$n · ${s.category} · ${s.counts.last()}/${t.window} (${statFormat(s.observedPercent)}%) · absent ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} · reveniri ${statRate(e.own)} · contribuție ${statFormat(b.contributions[j])}",tempColor(s.category),12f)}
+                val s=b.shape;uiText(box,"${StatisticalEdition.describeComposition(s.temperatures)} · observat ${b.shapeCounts[0]}/${t.thermalSamples}\nImpare ${s.odd} / pare ${6-s.odd} · 1–24: ${s.low} · sumă ${s.sum} · consecutive ${s.consecutive} · repetate ${s.repeated}\nCompatibilitate descriptivă ${statFormat(b.compatibility)}/100 (nu șansă de câștig)",uiMuted,12f)}
         }
-        for(a in agents){val box=card(panel,"A${a.agent.id} · ${a.agent.label}");uiText(box,"Ponderi F / recent / absență / grupuri / structură: ${a.agent.weights.values().joinToString(" / "){String.format(java.util.Locale.US,"%.2f",it)}}",uiMuted,12f)
-            for((i,b) in a.tickets.withIndex()){uiText(box,"Set ${i+1}",uiBlue,14f,true);chips(box,b.numbers,Color.WHITE);uiText(box,b.numbers.joinToString(" · "){n->"$n: ${t.stats.getValue(n).counts.last()}%"},uiMuted,12f);val s=b.shape;uiText(box,"${StatisticalEdition.describeComposition(s.temperatures)}\nImpare ${s.odd} / pare ${6-s.odd} · 1–24: ${s.low} · sumă ${s.sum} · consecutive ${s.consecutive} · repetate ${s.repeated}\nStructura termică: ${b.shapeCounts[0]}/100 · compatibilitate descriptivă ${String.format(java.util.Locale.US,"%.1f",b.compatibility)} / 100 (nu șansă de câștig)",uiMuted,12f)}
-            uiButton(box,"Editează ponderile A${a.agent.id}"){val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))};val names=listOf("Frecvență 100","Tendințe recente","Absență","Perechi/tripleți","Structură");val fields=names.mapIndexed{j,name->uiText(form,name,Color.WHITE,13f);EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED;setText(a.agent.weights.values()[j].toString());form.addView(this)}};android.app.AlertDialog.Builder(this).setTitle("Ponderi individuale −3…3").setView(form).setNegativeButton("Anulează",null).setPositiveButton("Salvează"){_,_->try{val w=StatisticalEdition.Weights.from(fields.map{it.text.toString().replace(',','.').toDouble()});prefs.edit().putString("stat37-weights-${a.agent.id}",w.values().joinToString(",")).apply();showTab()}catch(e:Exception){Toast.makeText(this,"Ponderi invalide: folosește −3…3",Toast.LENGTH_LONG).show()}}.show()}
-        }
-        val extra=card(panel,"Superzahl · statistică separată",uiAmber);val counts=t.extraCounts(archive.draws);val valid=counts.sum();uiText(extra,"${valid}/100 extrageri cu Superzahl disponibil. Nu intră în niciun calcul principal.",uiMuted,12f);if(valid>0)uiText(extra,(0..9).sortedByDescending{counts[it]}.joinToString(" · "){"$it: ${counts[it]}/$valid"},uiAmber,13f)
-        prefs.getString("stat37-last-evaluation",null)?.let{val box=card(panel,"Ultima evaluare a seturilor salvate");uiText(box,it,uiMuted,13f)}
-        uiButton(panel,"Exportă raport statistic TXT"){exportCsv=buildString{appendLine("Statistical Edition 3.7 · Lotto · ${t.start} – ${t.end}");appendLine("Frecvențe descriptive, nu probabilități predictive");t.stats.values.forEach{appendLine("${it.number} : ${it.counts} / absență ${it.gap} / ${it.category}")};agents.forEach{a->appendLine("A${a.agent.id} · ${a.agent.weights.values()}");a.tickets.forEach{appendLine("${it.numbers} · ${it.shape} · compatibilitate ${it.compatibility}")}};appendLine("Superzahl separat: $counts / $valid");appendLine(prefs.getString("stat37-last-evaluation",null).orEmpty())};startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-statistic-${t.end}.txt")},703)}
+        val final=card(panel,"Rezultat · ${agents.size*2} seturi calculate",uiGreen);for(a in agents)a.tickets.forEachIndexed{i,b->uiText(final,"A${a.agent.id}.${i+1} · ${b.numbers.joinToString(" – ")}",Color.WHITE,14f,true)}
+        uiText(final,"Frecvențele și revenirile sunt descriptive. Fiecare număr are aceeași probabilitate teoretică 6/49 = 12,24% la o extragere echitabilă. Nu există un număr obligat să iasă.",uiMuted,12f)
+        uiButton(final,"Exportă jurnalul TXT"){exportCsv=buildString{appendLine("Statistical Edition 3.8 · ${t.start} – ${t.end} · ${t.window} extrageri");appendLine("Extrageri principale folosite:");t.draws.forEach{d->appendLine("${d.date}: ${d.numbers.sorted().joinToString()}")};t.topCompositions().forEach{(v,n)->appendLine("Structură ${StatisticalEdition.describeComposition(v)}: $n/${t.thermalSamples}")};t.distributions().forEach{(name,d)->appendLine("$name: $d")};t.stats.values.forEach{s->appendLine("${s.number} ${s.counts} ${s.category} absență ${s.gap} reveniri ${statRate(t.gapEvidence(s.number).own)}")};t.topPairs().forEach{appendLine("Pereche ${it.numbers}: ${it.count}")};t.topTriples().forEach{appendLine("Triplet ${it.numbers}: ${it.count}")};agents.forEach{a->appendLine("A${a.agent.id} ${a.effective.values()} candidați ${a.candidates}");a.tickets.forEach{appendLine("${it.numbers} ${it.shape} scor=${it.score} contribuții=${it.contributions}")}};appendLine(prefs.getString("stat37-last-evaluation",null).orEmpty())};startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-statistic-${t.end}.txt")},703)}
     }
-
+    private fun statisticalSettings(){
+        val c=card(panel,"Setări statistice",uiGreen);uiText(c,"${statisticalAgents().size} agenți × 2 seturi. Pentru 10 pronosticuri selectează 5 agenți; 6 rămâne opțiunea implicită.",uiMuted,13f)
+        val n=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText(statisticalAgents().size.toString())};c.addView(n);uiButton(c,"Salvează numărul agenților (5–50)"){val v=n.text.toString().toIntOrNull();if(v!=null&&v in 5..StatisticalEdition.MAX_AGENTS){prefs.edit().putInt("stat37-agents",v).apply();statisticalKey=null;showTab()}else Toast.makeText(this,"Valoare între 5 și 50",Toast.LENGTH_SHORT).show()}
+        for(a in statisticalAgents()){val box=card(panel,"A${a.id} · ${a.label}");uiText(box,a.weights.values().joinToString(" / "),uiMuted,13f);uiButton(box,"Editează ponderile"){val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))};val names=listOf("Frecvență","Recent","Absență","Perechi/tripleți","Structură");val fields=names.mapIndexed{j,name->uiText(form,name,Color.WHITE,13f);EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED;setText(a.weights.values()[j].toString());form.addView(this)}};android.app.AlertDialog.Builder(this).setTitle("Ponderi individuale −3…3").setView(form).setNegativeButton("Anulează",null).setPositiveButton("Salvează"){_,_->try{val w=StatisticalEdition.Weights.from(fields.map{it.text.toString().replace(',','.').toDouble()});prefs.edit().putString("stat37-weights-${a.id}",w.values().joinToString(",")).apply();statisticalKey=null;showTab()}catch(e:Exception){Toast.makeText(this,"Ponderi invalide",Toast.LENGTH_LONG).show()}}.show()}}
+        vaultPanel(panel)
+        uiText(panel,"Certificat APK · SHA-256:\n${signingFingerprint()}",uiMuted,11f)
+    }
+    private fun statisticalArchive(){
+        val c=card(panel,"Extrageri Lotto 6/49",uiGreen);uiText(c,"Sursa: ${archive.url}\n${archive.draws.size} extrageri locale · ${archive.draws.lastOrNull()?.date?:"—"}",uiMuted,12f);uiButton(c,"Actualizează arhiva"){sync()}
+        uiButton(c,"Introdu rezultat manual"){val form=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))};val date=EditText(this).apply{hint="AAAA-LL-ZZ";setText(java.time.LocalDate.now().toString())};val nums=EditText(this).apply{hint="6 numere principale"};val extra=EditText(this).apply{hint="Superzahl 0–9 (opțional)"};form.addView(date);form.addView(nums);form.addView(extra);android.app.AlertDialog.Builder(this).setTitle("Adaugă extragere reală").setView(form).setNegativeButton("Anulează",null).setPositiveButton("Salvează"){_,_->try{val values=nums.text.toString().trim().split(Regex("[ ,;]+")).map{it.toInt()};require(values.size==6&&values.distinct().size==6);val x=extra.text.toString().trim().let{if(it.isEmpty())emptySet() else setOf(it.toInt())};val copy=Archive(Game.LOTTO);copy.merge(archive.draws);val added=copy.merge(listOf(Draw(java.time.LocalDate.parse(date.text.toString()),values.toSet(),x)));persist(copy);archive=copy;statisticalRefresh(copy.draws);Toast.makeText(this,if(added>0)"Extragere salvată" else "Extragere deja existentă",Toast.LENGTH_LONG).show();showTab()}catch(e:Exception){Toast.makeText(this,"Date invalide: ${e.message}",Toast.LENGTH_LONG).show()}}.show()}
+        val box=card(panel,"Ultimele ${statWindow()} extrageri · verificare")
+        archive.draws.takeLast(statWindow()).asReversed().forEach{d->uiText(box,"${d.date} · ${d.numbers.sorted().joinToString(" – ")} | SZ ${d.extra.joinToString().ifEmpty{"—"}}",Color.WHITE,13f)}
+    }
+    private fun statisticalExtraPage(){val a=runCatching{readArchive(Game.EURO)}.getOrElse{Archive(Game.EURO)};val c=card(panel,"Eurojackpot · arhivă separată",uiBlue);uiText(c,"${a.draws.size} extrageri. Niciun motor de calcul activ.",uiMuted,13f);uiButton(c,"Actualizează Eurojackpot"){sync(Game.EURO)};a.draws.takeLast(20).asReversed().forEach{d->uiText(c,"${d.date} · ${d.numbers.sorted().joinToString()} | Euro ${d.extra.sorted().joinToString()}",Color.WHITE,13f)}}
+    private fun statisticalTablePage(){if(archive.draws.size<statWindow()){uiText(panel,"Date insuficiente",uiAmber);return};val t=StatisticalEdition.Table(archive.draws,statWindow());statTable(panel,t,true);val c=card(panel,"Superzahl · separat",uiAmber);val counts=t.extraCounts(archive.draws);val valid=counts.sum();uiText(c,"${valid}/${t.window} rezultate disponibile · exclus din toate calculele principale",uiMuted,12f);uiText(c,(0..9).joinToString(" · "){"$it: ${counts[it]}"},uiAmber,13f)}
     private fun neuralPage(){
         val g=engine.game;val rows=archive.draws;val c=card(panel,"Neural Evolution 3.6 · ${gameName(g)}",uiBlue)
         uiText(c,if(g==Game.LOTTO)"10 fondatori principali · 1 agent Superzahl independent · 5 seturi per agent · consiliu 3+ (max. 15). Doar arhiva cronologică reală." else "Eurojackpot · motorul V3.5 păstrat separat. Nu folosește regulile noi Lotto.",uiMuted,13f)
@@ -539,158 +578,8 @@ class MainActivity:Activity(){
         if(neuralDetails){val log=card(panel,"Jurnal cronologic",uiBlue);rr.asReversed().forEach{r->uiText(log,"${r.date} · ${r.population} agenți · +${r.born.joinToString()} −${r.retired.joinToString()} · ${r.hits} vs ${r.randomHits} · mesaje ${r.messages} · adoptări ${r.adopted}",uiMuted,12f)};uiText(log,report.lastStats,uiMuted,12f)}
         uiText(panel,"Rapoartele și graficele sunt salvate local. START/CONTINUĂ Lotto salvează separat populația, ADN, ponderile, consiliul, generatorii și testele în curs. Comparațiile nu suprascriu această stare. Fără integrare Live sau copie externă a checkpoint-ului.",uiAmber,12f)
     }
-    private fun showTab(){if(!::panel.isInitialized)return;panel.removeAllViews();main.visibility=if(tab==0)View.VISIBLE else View.GONE
-        fun text(s:String){val color=when{ s.startsWith("SECURITATE")||s.startsWith("AUDIT")||s.startsWith("INTEGRITATE")||s.startsWith("STRATEGII")->uiBlue;s.startsWith("Eroare")||s.startsWith("Offline")->uiRed;s.startsWith("Antrenament complet")||s.startsWith("Sesiune salvată")->uiGreen;else->Color.WHITE};uiText(panel,s,color,14f)}
-        fun b(s:String,action:()->Unit){panel.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        when(tab){18->{statisticalPage()};17->{neuralPage()};16->{showNetworkReport()};13->{
-            uiText(panel,"Centru de comandă",Color.WHITE,21f,true)
-            uiText(panel,"Lotto · ultimele 100 de extrageri · agenți independenți",uiMuted,13f)
-            if(engine.game==Game.LOTTO)runCatching{statisticalRefresh(archive.draws)}.onFailure{logError(it)}
-            b(if(engine.game==Game.LOTTO)"START · Lotto 6/49 · Statistical Edition 3.7" else "Eurojackpot · motor arhivat V3.5"){go(if(engine.game==Game.LOTTO)18 else 17)}
-            b(if(engine.game==Game.LOTTO)"Eurojackpot · separat / pentru mai târziu" else "Înapoi la Lotto 6/49"){selectGame(if(engine.game==Game.LOTTO)Game.EURO else Game.LOTTO)}
-            for(g in listOf(engine.game)){
-                val a=if(g==engine.game)archive else runCatching{readArchive(g)}.getOrElse{Archive(g)}
-                val h=if(g==engine.game)lab else readLab(g,"history")
-                val l=if(g==engine.game)live else readLab(g,"live")
-                val row=a.draws.lastOrNull()
-                val c=card(panel,gameName(g)+if(g==engine.game)" · SELECTAT" else "",if(g==Game.EURO)uiBlue else uiAmber)
-                uiText(c,"Ultima extragere · ${row?.date?:"—"}",uiMuted,13f)
-                chips(c,row?.numbers?.sorted()?:emptyList(),Color.WHITE)
-                uiText(c,if(g==Game.EURO)"Numere Euro" else "Superzahl",uiAmber,13f,true);chips(c,row?.extra?.sorted()?:emptyList(),uiAmber)
-                if(g==Game.EURO)trainingCard(c,g,h,a)
-                if(g==Game.EURO)uiText(c,"Historical: ${h.engine.agents.size} principali · Live: ${if(l.trainedUntil==null)"neinițializat" else "${l.engine.agents.size} + ${l.extra.agents.size}"} · Sesiune: ${l.target?:"—"}",Color.WHITE,14f)
-                if(g==Game.EURO)uiText(c,"Dată sugerată: ${l.target?:nextDate(g)}\nSincronizare: ${localTime(prefs.getString("success-$g",null))}",uiMuted,13f)
-                exportStatus(c,g)
-                if(g!=engine.game)uiButton(c,"Selectează ${gameName(g)}"){selectGame(g)} else if(g==Game.EURO){uiButton(c,"Antrenament V3.0 (motor vechi)"){go(4)};uiButton(c,"Sesiuni Live V3.0"){go(5)}}
-            }
-            b("Actualizează ambele baze"){sync()}
-            b("Motoare vechi · arhivă"){go(17)}
-            b("Arhivă / Introdu rezultat manual"){go(2)}
-            b("Memorie JSON / salvare externă"){go(11)};vaultPanel(panel)
-            // V3.6: old synthetic laboratory is not a primary navigation action.
-        };14->{
-            text("SETĂRI · ${gameName(engine.game)}");vaultPanel(panel)
-            text("Motoarele Live și evolutive vechi sunt arhivate: automatizarea lor este dezactivată în Statistical Edition. Opțiunile vechi de mai jos nu pornesc calculele automate.")
-            b("Live automat (ambele): ${if(automaticLive)"ON" else "OFF"}"){
-                if(!automaticLive&&live.trainedUntil==null){Toast.makeText(this,"Inițializează mai întâi memoria Live din istoric.",Toast.LENGTH_LONG).show();go(5)}else{automaticLive=!automaticLive;prefs.edit().putBoolean("automaticLive",automaticLive).apply();if(automaticLive){prepareAutomatic(live,archive);sync()};render();showTab()}
-            }
-            b("Validare comparativă: ${if(prefs.getBoolean("evolution-${engine.game}",true))"ON" else "OFF"}"){
-                val key="evolution-${engine.game}";val enabled=!prefs.getBoolean(key,true);prefs.edit().putBoolean(key,enabled).putInt("evolutionRound-${engine.game}",live.engine.round).apply();showTab()
-            }
-            b("Antrenament istoric în fundal: ${if(prefs.getBoolean("auto-history-${engine.game}",false))"ON" else "OFF"}"){
-                val key="auto-history-${engine.game}";prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply();try{HistorySync.schedule(this)}catch(e:Exception){logError(e)};showTab()
-            }
-            b("Filtru tipare: ${if(filterPatterns)"ON" else "OFF"}"){filterPatterns=!filterPatterns;prefs.edit().putBoolean("filterPatterns",filterPatterns).apply();showTab()}
-            text("Sincronizare online: automată cât timp Android permite rularea; actualizare manuală disponibilă. Populație adaptivă: buget calculat din resurse; configurațiile 9/27/81 sunt referințe. Limba interfeței: română.")
-            text("Număr de seturi pentru următoarea sesiune (1–100; nu modifică sesiunile deja salvate)")
-            val nextLimit=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText(prefs.getInt("setLimit-${engine.game}",5).toString())};panel.addView(nextLimit)
-            b("Salvează configurarea"){val n=nextLimit.text.toString().toIntOrNull();if(n!=null&&n in 1..100){prefs.edit().putInt("setLimit-${engine.game}",n).apply();Toast.makeText(this,"Salvat",Toast.LENGTH_SHORT).show()}else Toast.makeText(this,"Valoare între 1 și 100",Toast.LENGTH_SHORT).show()}
-            b("Configurare sesiune experimentală"){go(5)};b("Actualizări și sursă"){go(3)};b("Memorie JSON"){go(11)};b("Backup ZIP"){go(7)};b("Generații / Recuperare"){go(12)}
-            text("SECURITATE\nCertificat APK · SHA-256:\n${signingFingerprint()}\nAmprenta identifică certificatul instalat; nu garantează singură autenticitatea. Compară cu certificatul tău de referință.")
-        };15->{
-            text("LABORATOR AVANSAT")
-            for(i in listOf(0,4,6,8,9,10,11,12,16,7))b(pageNames[i]){go(i)}
-        };12->{
-            text("Generații salvate · ${engine.game} · restaurarea reactivează parametrii, nu rescrie rezultatele istorice.")
-            text(prefs.getString("evolutionStatus-${engine.game}","Nicio modificare evolutivă")?:"—")
-            b("Antrenament istoric în fundal: ${if(prefs.getBoolean("auto-history-${engine.game}",false))"ON" else "OFF"}"){
-                val key="auto-history-${engine.game}";prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply();try{HistorySync.schedule(this)}catch(e:Exception){logError(e);Toast.makeText(this,"Fundal indisponibil",Toast.LENGTH_SHORT).show()};showTab()
-            }
-            text(prefs.getString("history-bg-${engine.game}","Fundal: în așteptare")?:"—")
-            for(kind in listOf("history","live")){
-                text(if(kind=="history")"Historical" else "Live")
-                val files=SyncStore.generations(this,engine.game,kind)
-                if(files.isEmpty())text("Nicio generație arhivată")
-                for(file in files.take(20)){
-                    text(file.name)
-                    b("Reactivează parametrii"){
-                        if(training||syncing||backupInProgress){Toast.makeText(this,"Oprește sesiunile active",Toast.LENGTH_SHORT).show()}
-                        else android.app.AlertDialog.Builder(this).setMessage("Salvezi generația curentă și reactivezi parametrii selectați? Scorurile noilor agenți pornesc de la zero.").setNegativeButton("Nu",null).setPositiveButton("Da"){_,_->
-                            try{val active=if(kind=="history")lab else live;SyncStore.restoreGeneration(this,active,kind,file);render();showTab()}catch(e:Exception){logError(e);Toast.makeText(this,"Recuperare: ${e.message}",Toast.LENGTH_LONG).show()}
-                        }.show()
-                    }
-                }
-            }
-        };11->{vaultPanel(panel);val memory=card(panel,"Memorie · ${gameName(engine.game)}");savedState(memory,engine.game,"history");savedState(memory,engine.game,"live");exportStatus(memory,engine.game);text(Session.status(lab,archive.draws));text(prefs.getString("sandbox-${engine.game}","Validare izolată la terminarea istoricului")?:"—");if(!training&&Session.remaining(lab,archive.draws)==0&&archive.draws.size>=240&&prefs.getString("sandboxHash-${engine.game}",null)!=("v30:"+Research.digest(archive.draws)))b("Validează generația fără reantrenare redundantă"){trainHistory(0)};text("Amprentă bază: ${Research.digest(archive.draws)}");for((name,l) in listOf("Historical" to lab,"Live" to live)){text(name);for(aux in listOf(false,true)){val windows=Session.windows(engine.game,l.history,aux);text("${if(aux)"Extra" else "Principal"} · 25 / 100 / total: "+windows.joinToString(" | "){"${it.hits}/${it.decisions}"})};val record=l.history.lastOrNull();val row=archive.draws.firstOrNull{it.date.toString()==record?.substringBefore(':')};if(record!=null&&row!=null){text("Ultima evaluare: ${row.date}");Session.misses(engine.game,record,row).forEach{text("${it.name}: ${it.selected} · neconfirmat · distanță numerică ${it.distance?:"—"}")};text("Distanța este descriptivă, nu explică o cauză.")};if(l.traces.isNotEmpty())b("Vezi traseul pre-evaluare $name"){android.app.AlertDialog.Builder(this).setTitle("Traseu înregistrat").setMessage(l.traces.last()).setPositiveButton("Închide",null).show()}};b("Exportă hărți și memorie JSON"){if(!training&&!syncing){pause();exportGame=engine.game;exportJson=JsonExport.snapshot(engine.game,archive,engine,simExtra,lab,live,simExtraDraw);startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="application/json";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-${engine.game}.json")},704)}else text("Oprește antrenamentul și sincronizarea înainte de export.")};b("Restaurează JSON (jocul selectat)"){if(!training&&!syncing&&!backupInProgress){android.app.AlertDialog.Builder(this).setMessage("Restaurarea înlocuiește datele jocului selectat. Starea actuală va fi salvată local înainte de import.").setNegativeButton("Anulează",null).setPositiveButton("Continuă"){_,_->pause();backupInProgress=true;handler.removeCallbacks(autoSync);startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="application/json";addCategory(android.content.Intent.CATEGORY_OPENABLE)},705)}.show()}else text("Oprește antrenamentul și sincronizarea înainte de import.")}};1->{statisticsPage()}
-        2->{text("${archive.draws.size} extrageri · ${archive.draws.firstOrNull()?.date ?: "—"} – ${archive.draws.lastOrNull()?.date ?: "—"}");val date=EditText(this).apply{hint="AAAA-LL-ZZ";setText(java.time.LocalDate.now().toString())};val nums=EditText(this).apply{hint="Numere separate prin spațiu"};val extra=EditText(this).apply{hint=if(engine.game==Game.EURO)"2 numere Euro" else "Superzahl 0–9"};panel.addView(date);panel.addView(nums);panel.addView(extra);b("Adaugă manual"){try{pause();val copy=Archive(engine.game);copy.merge(archive.draws);val values=nums.text.toString().trim().split(Regex("[ ,;]+" )).map{it.toInt()};require(values.size==engine.game.drawn);val added=copy.merge(listOf(Draw(java.time.LocalDate.parse(date.text.toString()),values.toSet(),extra.text.toString().trim().takeIf{it.isNotEmpty()}?.split(Regex("[ ,;]+"))?.map{it.toInt()}?.toSet()?:emptySet())));persist(copy);archive=copy;if(engine.game==Game.LOTTO)runCatching{statisticalRefresh(copy.draws)}.onFailure{logError(it)};reindex();resolveLive();prepareAutomatic(live,archive);if(added>0&&!prefs.getBoolean("statistical-edition-v37",false))NetworkReports.request(this,engine.game,archive.draws,live.engine.agents.size);render();Toast.makeText(this,if(added==0)"Deja existent" else "Salvat",Toast.LENGTH_SHORT).show();showTab()}catch(e:Exception){Toast.makeText(this,"Date invalide / ${e.message}",Toast.LENGTH_LONG).show()}};archive.draws.takeLast(50).asReversed().forEach{text("${it.date}: ${it.numbers.sorted().joinToString()} | Extra: ${it.extra.sorted().joinToString()}")}}
-        3->{uiText(panel,"Actualizări · ambele jocuri",uiBlue,20f,true);b(if(syncing)"Sincronizare în curs" else "Actualizează ambele baze"){sync()};for(g in listOf(Game.EURO,Game.LOTTO)){
-            val a=if(g==engine.game)archive else runCatching{readArchive(g)}.getOrElse{Archive(g)};val c=card(panel,gameName(g));val state=prefs.getString("status-$g","—")?:"—";val success=prefs.getString("success-$g",null);val color=if(syncing)uiAmber else if(state.startsWith("Eroare")||state.startsWith("Offline")||state.startsWith("Fundal:")||state.startsWith("Live:"))uiRed else if(success!=null)uiGreen else uiMuted
-            uiText(c,if(syncing)"Se descarcă" else state,color,16f,true);uiText(c,"${a.draws.size} extrageri · ultima: ${a.draws.lastOrNull()?.date?:"—"}",Color.WHITE);uiText(c,"Ultima sincronizare reușită: ${localTime(success)}\nFundal: ${localTime(prefs.getString("background-$g",null))}",uiMuted,13f);uiButton(c,"Vezi sursa datelor"){android.app.AlertDialog.Builder(this).setTitle(gameName(g)).setMessage(a.url).setPositiveButton("OK",null).show()}
-        }}
-        4->{val c=card(panel,"Antrenament · ${gameName(engine.game)}");trainingCard(c,engine.game,lab,archive);uiButton(c,"Compară configurațiile fără resetare"){go(16)};if(training)uiText(c,"Sesiune în curs: $trainingProgress / $trainingTotal",uiAmber,15f,true);uiText(c,prefs.getString("sandbox-${engine.game}","Validare izolată la terminarea istoricului")?:"—",uiMuted,13f);if(!training&&Session.remaining(lab,archive.draws)==0&&archive.draws.size>=240&&prefs.getString("sandboxHash-${engine.game}",null)!=("v30:"+Research.digest(archive.draws)))b("Validează generația fără reantrenare redundantă"){trainHistory(0)};if(Session.remaining(lab,archive.draws)>0&&!training){b("Antrenează următoarele 100"){trainHistory(100)};b("Antrenează tot istoricul rămas"){trainHistory(Int.MAX_VALUE)}};if(training)b("Oprește antrenamentul"){trainingStop=true};uiText(c,"Populație activă: ${lab.engine.agents.size} · revizuire după fiecare extragere",uiGreen,15f,true);lab.history.lastOrNull()?.substringAfter(" | Populație ","")?.takeIf{it.isNotBlank()}?.let{uiText(c,"Ultima schimbare: $it",uiMuted,12f)};val a=card(panel,"Agenți principali · Historical");agentCards(a,lab.engine.agents,"A",agentDetailed);val e=card(panel,"Agenți suplimentari");agentCards(e,lab.extra.agents,"E",agentDetailed);b(if(agentDetailed)"Ascunde detaliile agenților" else "Arată strategiile și memoria"){agentDetailed=!agentDetailed;showTab()};val hist=card(panel,"Ultimele 10 evaluări");lab.history.takeLast(10).asReversed().forEach{uiText(hist,it,uiMuted,12f)}}
-        5->{
-            uiText(panel,"Sesiuni experimentale · ${gameName(engine.game)}",uiBlue,19f,true)
-            uiText(panel,"Rețea activă: ${live.engine.agents.size} principali + ${live.extra.agents.size} extra",uiGreen,15f,true)
-            uiText(panel,"Consiliu strategic: ${live.engine.collective.council(live.engine.agents).size} agenți · seturi cu scor intern",uiMuted,12f)
-            b("Vezi evoluția populației și referințele"){go(16)}
-            text("Memorie Live: ${live.trainedUntil?:"neinițializată"}\nSesiune salvată: ${live.target?:"—"}\nPregătită la: ${localTime(live.preparedAt?.toString())}\nEvaluări: ${live.engine.round} · Ultima: ${live.lastDate?:"—"}")
-            if(live.trainedUntil==null&&live.target==null&&live.engine.round==0){
-                b("Preia experiența din istoric (prima sesiune)"){try{require(archive.draws.isNotEmpty()&&!training&&lab.lastDate==archive.draws.lastOrNull()?.date);live.adopt(lab);saveLab(live,"live");render();showTab()}catch(e:Exception){Toast.makeText(this,"Antrenează întâi istoricul complet; Live trebuie să fie fără sesiuni active.",Toast.LENGTH_LONG).show()}}
-                b("Deschide antrenamentul istoric"){go(4)}
-            }
-            val groups=live.pendingSets
-            if(live.target!=null){
-                text("SESIUNE FIXATĂ · ${groups.size} seturi · ${live.engine.agents.size} agenți principali + ${live.extra.agents.size} extra")
-                savedState(panel,engine.game,"live")
-                if(groups.isEmpty())text("Niciun set eligibil sau sesiune veche. Nu se modifică retroactiv.")
-                groups.forEachIndexed{i,values->val c=card(panel,"Set ${i+1}");chips(c,values,Color.WHITE);uiText(c,if(live.pendingExtraSets.isEmpty())"Extra comun · sesiune veche" else "Extra",uiAmber,12f,true);chips(c,live.extraForSet(i),uiAmber);live.pendingMapScores.getOrNull(i)?.let{uiText(c,"Scor intern al hărții: %.4f · nu este probabilitate".format(java.util.Locale.US,it),uiMuted,12f)}}
-            }else{
-                text("Alege numărul de seturi pentru experiment: 1–100. Sistemul folosește hărțile, traseele și statisticile agenților, cu diversificare.")
-                val limitInput=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText(prefs.getInt("setLimit-${engine.game}",5).toString());hint="Număr de seturi 1–100"};panel.addView(limitInput)
-                b("Salvează numărul pentru următoarea sesiune"){val n=limitInput.text.toString().toIntOrNull();if(n!=null&&n in 1..100){prefs.edit().putInt("setLimit-${engine.game}",n).apply();Toast.makeText(this,"Configurare salvată",Toast.LENGTH_SHORT).show()}else Toast.makeText(this,"Valoare între 1 și 100",Toast.LENGTH_SHORT).show()}
-                val date=EditText(this).apply{hint="Data viitoare AAAA-LL-ZZ";setText((ExperimentTools.automaticTarget(engine.game,java.time.ZonedDateTime.now(java.time.ZoneId.of("Europe/Berlin")),archive.draws.lastOrNull()?.date?:java.time.LocalDate.MIN)?:nextDate(engine.game)).toString())};panel.addView(date)
-                b("START · Generează și salvează seturile"){try{startSession(java.time.LocalDate.parse(date.text.toString()),limitInput.text.toString().toInt())}catch(e:Exception){Toast.makeText(this,"Sesiune: ${e.message?:"verifică data și numărul de seturi"}",Toast.LENGTH_LONG).show()}}
-            }
-            b("Actualizează rezultate"){sync()};b("Setări automatizare și filtre"){go(14)}
-            live.setHistory.lastOrNull()?.let{text("ULTIMA EVALUARE\n$it")}
-            b("Vezi harta agenților"){viewMode=2;viewPicker.setSelection(2);selected=0;selectedExtra=-1;render();go(0)}
-            text("Agenți principali");live.engine.agents.forEach{text("A${it.id}: ${it.last?.number?:"—"} · ${it.hits}/${it.rounds}")};text("Agenți extra independenți");live.extra.agents.forEach{text("E${it.id}: ${it.last?.number?.let{n->live.extra.display(n)}?:"—"} · ${it.hits}/${it.rounds}")};live.history.takeLast(10).asReversed().forEach{text(it)}
-            text(prefs.getString("evolutionStatus-${engine.game}","Populația se revizuiește după fiecare rezultat evaluat")?:"—")
-        }
-        6->{text("Evoluție · istoric cronologic, medii pe 25 de runde");val scores=ExperimentTools.compare(engine.game,lab.history,archive.draws);val values=scores.map{it.actual};val control=scores.map{it.control};panel.addView(object:View(this@MainActivity){val p=Paint(3);override fun onDraw(c:Canvas){super.onDraw(c);p.color=Color.GRAY;p.strokeWidth=2f;val baseline=height*(1-engine.game.drawn.toFloat()/engine.game.size);c.drawLine(0f,baseline,width.toFloat(),baseline,p);p.strokeWidth=3f;for((line,color) in listOf(values to Color.rgb(65,220,150),control to Color.rgb(224,140,60))){p.color=color;line.zipWithNext().forEachIndexed{i,(a,b)->val dx=width.toFloat()/maxOf(1,line.size-1);c.drawLine(i*dx,height*(1-a.toFloat()),(i+1)*dx,height*(1-b.toFloat()),p)}}}},LinearLayout.LayoutParams(-1,260));text("Verde: agenți · portocaliu: control aleatoriu · gri: referință.\nEvoluție recentă: ${if(values.size<2)"Date insuficiente" else if(values.last()>values[values.lastIndex-1])"Creștere" else if(values.last()<values[values.lastIndex-1])"Scădere" else "Stabil"}");text("Rata medie agenți: ${String.format(java.util.Locale.US,"%.2f",lab.engine.agents.map{it.rate}.average()*100)}% · referință: ${engine.game.drawn*100.0/engine.game.size}%");lab.engine.agents.sortedByDescending{it.rate}.forEach{text("A${it.id}: ${it.hits}/${it.rounds} · ${it.strategy.joinToString{v->String.format(java.util.Locale.US,"%.2f",v)}}")}}
-        10->{
-            text("RESEARCH / STABILITY · ${engine.game}\nSHA-256 arhivă: ${Research.digest(archive.draws)}")
-            fun pct(x:Double)=String.format(java.util.Locale.US,"%.2f%%",100*x)
-            for((name,l) in listOf("Historical" to lab,"Live" to live))for(aux in listOf(false,true)){
-                val t=Research.trend(engine.game,l.history,aux);text("$name · ${if(aux)"Extra" else "Principal"} · ${t.label}\nUltimele ${t.recent.rounds}: ${pct(t.recent.rate)} · precedentele ${t.previous.rounds}: ${pct(t.previous.rate)}")
-            }
-            for((name,e) in listOf("Simulation" to engine,"Historical" to lab.engine,"Live" to live.engine)){val issues=Research.health(e);text("$name: ${if(issues.isEmpty())"Parametri OK" else issues.joinToString()} ")}
-            text("Experiment sintetic independent · seed 42 · 1000 runde · 9 agenți + extra. Nu modifică memoria curentă.")
-            text(replayResult)
-            b(if(replayRunning)"Experiment în curs" else "Rulează experiment reproductibil"){if(!replayRunning){replayRunning=true;val g=engine.game;showTab();Thread{try{val r=Research.replay(g,42,1000);runOnUiThread{replayResult="$g · seed ${r.seed} · principal ${r.hits}/${r.decisions} · extra ${r.extraHits}/${r.extraDecisions}";replayRunning=false;if(tab==10)showTab()}}catch(e:Exception){logError(e);runOnUiThread{replayRunning=false;replayResult="Eroare: ${e.message}";if(tab==10)showTab()}}}.start()}}
-            b("Exportă deciziile CSV"){exportCsv=Research.decisionCsv(engine.game,lab.history,live.history,archive.draws);startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/csv";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-${engine.game}-decisions.csv")},703)}
-            val log=java.io.File(filesDir,"diagnostic.log");text("Jurnal local: "+if(log.exists())log.readText().takeLast(4000) else "Fără erori înregistrate")
-        }
-        9->{
-            text("INTEGRITATE · verificare independentă a istoricului salvat")
-            for((name,l) in listOf("Historical" to lab,"Live" to live)){
-                val report=Integrity.verify(engine.game,l.history,archive.draws)
-                text("$name · runde verificate: ${report.checked} · decizii: ${report.decisions} · erori: ${report.errors.size} · date lipsă: ${report.missing}")
-                report.errors.take(20).forEach{text(it)}
-            }
-            text("STRATEGII · ${modeLabel()} · ponderi interne, nu probabilități de câștig")
-            val modeRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};panel.addView(modeRow)
-            for((i,name) in listOf("Simulare","Istoric","Live").withIndex()){modeRow.addView(Button(this).apply{text=name;setAllCaps(false);textSize=12f;setTextColor(if(viewMode==i)uiGreen else Color.WHITE);setOnClickListener{viewMode=i;viewPicker.setSelection(i);selected=0;selectedExtra=-1;render();showTab()}},LinearLayout.LayoutParams(0,dp(48),1f))}
-            for((prefix,list) in listOf("A" to shownEngine().agents,"E" to shownExtra().agents))for(a in list){
-                text("$prefix${a.id} · ${a.hits}/${a.rounds} · ${Integrity.describe(a)}")
-            }
-        }
-        8->{
-            fun pct(x:Double)=String.format(java.util.Locale.US,"%.2f%%",100*x)
-            val coverage=Audit.coverage(engine.game,archive.draws)
-            text("AUDIT DATE · ${engine.game}\nExtrageri: ${coverage.total} · extra lipsă: ${coverage.missingExtra}\nPosibile goluri calendaristice (ultimele 90 zile din arhivă): ${coverage.recentGaps.joinToString().ifEmpty{"niciunul"}}\nDate recente în afara calendarului obișnuit: ${coverage.wrongWeekdays.joinToString().ifEmpty{"niciuna"}}")
-            for((name,l) in listOf("ISTORIC" to lab,"LIVE" to live)){
-                for(aux in listOf(false,true)){
-                    val a=Audit.summarize(engine.game,l.history,aux);val recent=Audit.summarize(engine.game,l.history,aux,100)
-                    text("$name · ${if(aux)"EXTRA" else "PRINCIPAL"}\nRunde evaluate: ${a.rounds} · decizii: ${a.decisions}\nCorecte: ${a.hits} · așteptate: ${String.format(java.util.Locale.US,"%.1f",a.expected)}\nRată: ${if(a.decisions>0)pct(a.rate) else "—"} · ultimele 100 rânduri: ${if(recent.decisions>0)pct(recent.rate) else "—"}\nDistribuție corecte/rundă: ${a.histogram.entries.joinToString{ "${it.key}: ${it.value}" }.ifEmpty{"—"}}\nÎnregistrări neinterpretabile: ${a.malformed}")
-                    for(agent in a.agents){val (lo,hi)=agent.interval();text("${agent.name} · ${agent.hits}/${agent.rounds} · ${pct(agent.rate)} · IC 95% Wilson: ${pct(lo)} – ${pct(hi)}")}
-                }
-            }
-            text("Clasament după limita inferioară Wilson. Intervalele sunt orientative pentru fiecare agent, nu pentru întreaga rețea. Golurile calendaristice sunt semnale de verificat, nu dovezi de erori.")
-        }
-        7->{text("Backup local: arhive, memorii și sesiuni Live. Restaurarea înlocuiește fișierele incluse în arhivă.");b("Exportă backup ZIP"){if(!training&&!syncing){pause();backupInProgress=true;handler.removeCallbacks(autoSync);startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="application/zip";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-backup.zip")},701)}else text("Oprește antrenamentul și așteaptă sincronizarea.")};b("Restaurează backup ZIP"){if(!training&&!syncing){pause();backupInProgress=true;handler.removeCallbacks(autoSync);startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply{type="application/zip";addCategory(android.content.Intent.CATEGORY_OPENABLE)},702)}else text("Oprește antrenamentul și așteaptă sincronizarea.")}}
-        }
-
+    private fun showTab(){if(!::panel.isInitialized)return;panel.removeAllViews();main.visibility=View.GONE
+        when(tab){2->statisticalArchive();14->statisticalSettings();19->statisticalTablePage();20->statisticalExtraPage();else->statisticalPage()}
     }
     private fun prepareAutomatic(l:Lab,a:Archive){try{SyncStore.prepare(this,l,a)}catch(e:Exception){prefs.edit().putString("status-${l.game}","Live: ${e.message}").apply()}}
     private fun backupNames()=Game.values().flatMap{g->listOf("agents-${g.name}.bin","sim-extra-${g.name}.bin","draws-${g.name}.csv","lab-history-${g.name}.bin","lab-live-${g.name}.bin")}.toSet()
