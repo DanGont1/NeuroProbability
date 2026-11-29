@@ -15,6 +15,13 @@ fun main(){
         check(new.rounds.map{it.sets}==changed.rounds.map{it.sets});check(new.rounds.dropLast(1)==changed.rounds.dropLast(1));check(new.checkpoint.contains("edge[1]="));check(new.rounds.sumOf{it.metrics.transferChanged}>0)
         val buffer=java.io.ByteArrayOutputStream();java.io.ObjectOutputStream(buffer).use{it.writeObject(new)};val restored=java.io.ObjectInputStream(java.io.ByteArrayInputStream(buffer.toByteArray())).use{it.readObject() as NeuralEvolution.Report};check(restored==new)
         println("M7 $g: transfers ${new.rounds.sumOf{it.metrics.accepted}}/${new.rounds.sumOf{it.metrics.rejected}}, changed ${new.rounds.sumOf{it.metrics.transferChanged}}, snapshot ${buffer.size()} bytes")
+        val wr=Random(87);val history=List(130){i->Draw(LocalDate.of(2023,1,1).plusDays(i.toLong()),(1..g.size).shuffled(wr).take(g.drawn).toSet(),(if(g==Game.LOTTO)0..9 else 1..12).shuffled(wr).take(if(g==Game.LOTTO)1 else 2).toSet())}
+        val windows=NeuralEvolution.windowModes;val ws=windows.map{NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,it)}
+        check(ws.map{it.contextStart}==listOf(history[50].date,history[50].date,history[0].date));check(ws[0].lastStats.contains("Referință: 50 extrageri"));check(ws[2].lastStats.contains("perechi și tripleți: 100 extrageri"));check(ws.map{it.rounds.map{r->r.randomHits}}.distinct().size==1)
+        val standard=NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,modes[5]);check(ws[1].rounds==standard.rounds&&ws[1].agents==standard.agents)
+        check(runCatching{NeuralEvolution.compare(g,history,history[50].date,10,5,2026,1,variants=windows)}.isFailure)
+        val wc=NeuralEvolution.compare(g,history,history[100].date,30,5,2026,1,variants=windows);println(wc.summary)
+        val validated=NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,modes[7]);check(validated.rounds.take(19).all{it.metrics.accepted==0});check(validated.rounds.sumOf{it.metrics.transferChanged}>0)
         val synthetic=NeuralEvolution.synthetic(g,50,5,2026);check(synthetic.daily.synthetic);check(synthetic.summary.contains("Pozitiv")&&synthetic.summary.contains("Negativ"));println(synthetic.summary)
     }
 }
