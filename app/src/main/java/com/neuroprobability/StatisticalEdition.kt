@@ -168,5 +168,69 @@ object DualStatisticalLab {
         return Outcome(summary(cumulative,count)+"\nRunde câștigate: M50 $wins50 · M100 $wins100 · egale $ties\n"+(1..6).joinToString("\n"){id->val a=cumulative[0].agents.getValue(id);val b=cumulative[1].agents.getValue(id);"A$id: M50 ${a.hits} (${a.three} × 3+) · M100 ${b.hits} (${b.three} × 3+)"},count,selected[100].date,selected.last().date)
     }
     private fun summary(t:List<Team>,n:Int)="Runde $n · fiecare motor: ${n*12} seturi\n"+t.joinToString("\n"){x->val s=x.total;"${x.name}: ${s.hits}/${s.tickets*6} · ${String.format(java.util.Locale.US,"%.2f",100*s.rate)}% · 3+ ${s.three}"}
-    private fun json(out:java.io.Writer,v:Any?){when(v){null->out.write("null");is String->{out.write("\"");for(c in v){when(c){'"'->out.write("\\\"");'\\'->out.write("\\\\");'\n'->out.write("\\n");'\r'->out.write("\\r");'\t'->out.write("\\t");else->if(c.code<32)out.write("\\u"+c.code.toString(16).padStart(4,'0'))else out.write(c.code)}};out.write("\"")};is Boolean->out.write(v.toString());is Number->{require(v.toDouble().isFinite());out.write(v.toString())};is Map<*,*>->{out.write("{");v.entries.forEachIndexed{i,e->if(i>0)out.write(",");json(out,e.key.toString());out.write(":");json(out,e.value)};out.write("}")};is Iterable<*>->{out.write("[");v.forEachIndexed{i,e->if(i>0)out.write(",");json(out,e)};out.write("]")};else->error("Tip JSON necunoscut")}}
+    internal fun json(out:java.io.Writer,v:Any?){when(v){null->out.write("null");is String->{out.write("\"");for(c in v){when(c){'"'->out.write("\\\"");'\\'->out.write("\\\\");'\n'->out.write("\\n");'\r'->out.write("\\r");'\t'->out.write("\\t");else->if(c.code<32)out.write("\\u"+c.code.toString(16).padStart(4,'0'))else out.write(c.code)}};out.write("\"")};is Boolean->out.write(v.toString());is Number->{require(v.toDouble().isFinite());out.write(v.toString())};is Map<*,*>->{out.write("{");v.entries.forEachIndexed{i,e->if(i>0)out.write(",");json(out,e.key.toString());out.write(":");json(out,e.value)};out.write("}")};is Iterable<*>->{out.write("[");v.forEachIndexed{i,e->if(i>0)out.write(",");json(out,e)};out.write("]")};else->error("Tip JSON necunoscut")}}
+}
+
+/** Deterministic research on the historical archive, independent of all agents. */
+object SignalResearch {
+    val totals=listOf(200,500,1000,2000,0)
+    val windows=listOf(10,25,50,100,200,500)
+    private val lags=listOf(1,2,3,5,8,13,21,34)
+    private val gapNames=listOf("0","1-3","4-7","8-15","16-30","31+")
+    private val theta=doubleArrayOf(0.125,0.25,0.5,1.0,-0.125,-0.25,-0.5,-1.0)
+    private fun obj(vararg p:Pair<String,Any?>)=linkedMapOf(*p)
+    private fun choose(n:Int,k:Int):Double {if(k<0||k>n||n<0)return 0.0;var v=1.0;for(i in 1..min(k,n-k))v=v*(n-i+1)/i;return v}
+    private val denominator=choose(49,6)
+    private class Dist(val pmf:DoubleArray){
+        val mean=pmf.indices.sumOf{it*pmf[it]};val variance=pmf.indices.sumOf{(it-mean)*(it-mean)*pmf[it]}
+        val logMgf=theta.map{t->ln(pmf.indices.sumOf{i->pmf[i]*exp(t*i)})}
+    }
+    private val groups=(0..49).map{m->Dist(DoubleArray(7){k->choose(m,k)*choose(49-m,6-k)/denominator})}
+    private fun bern(p:Double)=Dist(doubleArrayOf(1-p,p))
+    private fun mix(logs:List<Double>):Double{val max=logs.maxOrNull()?:0.0;return max+ln(logs.sumOf{exp(it-max)}/logs.size)}
+    private class Cell {
+        var rounds=0;var trials=0;var hits=0;var expected=0.0;var variance=0.0
+        private val exposures=mutableMapOf<Dist,Int>()
+        fun add(d:Dist,h:Int,n:Int){rounds++;trials+=n;hits+=h;expected+=d.mean;variance+=d.variance;exposures[d]=(exposures[d]?:0)+1}
+        fun logE(direction:Int=0):Double{val indexes=when{direction>0->0..3;direction<0->4..7;else->0..7};return mix(indexes.map{j->theta[j]*hits-exposures.entries.sumOf{(d,n)->d.logMgf[j]*n}})}
+        val delta get()=hits-expected
+        fun data(direction:Int=0):Map<String,Any?> {val se=if(trials>0)sqrt(variance)/trials else null;val log=logE(direction);return obj("informative_rounds" to rounds,"trials" to trials,"hits" to hits,"expected_hits" to expected,"observed_rate" to if(trials==0)null else hits.toDouble()/trials,"null_rate" to if(trials>0)expected/trials else null,"difference_rate" to if(trials>0)delta/trials else null,"null_variance" to variance,"null_z_descriptive" to if(variance>0)delta/sqrt(variance) else null,"null_95_reference_rate_band_approx" to if(se!=null)listOf((expected/trials-1.96*se).coerceIn(0.0,1.0),(expected/trials+1.96*se).coerceIn(0.0,1.0)) else null,"log_e" to log,"e_capped" to exp(log.coerceAtMost(690.0)))}
+    }
+    private class Hyp(val family:String,val id:String,val description:String){val cells=List(3){Cell()};val validation=Cell();val pooled=Cell();fun add(part:Int,d:Dist,h:Int,n:Int){cells[part].add(d,h,n);pooled.add(d,h,n);if(part>0)validation.add(d,h,n)};val direction get()=if(cells[0].delta>=0)1 else -1;val screened get()=cells[0].rounds>=30&&cells[0].logE()>=ln(3.0);val valid get()=validation.rounds>=30;val consistent get()=cells.all{it.rounds>=10&&it.delta*direction>0};val validationLog get()=validation.logE(direction)}
+    private data class ShapeSpec(val name:String,val categories:List<Int>,val probs:Map<Int,Dist>,val value:(Set<Int>)->Int)
+    private fun shapes():List<ShapeSpec>{
+        fun spec(name:String,p:Map<Int,Double>,v:(Set<Int>)->Int)=ShapeSpec(name,p.keys.sorted(),p.mapValues{bern(it.value)},v)
+        val dp=Array(7){DoubleArray(280)};dp[0][0]=1.0;for(n in 1..49)for(k in 6 downTo 1)for(s in 279 downTo n)dp[k][s]+=dp[k-1][s-n]
+        val sums=dp[6].indices.filter{dp[6][it]>0}.groupBy{it/20*20}.mapValues{(_,ss)->ss.sumOf{dp[6][it]}/denominator}
+        return listOf(spec("odd",(0..6).associateWith{groups[25].pmf[it]}){ns->ns.count{it%2==1}},spec("low_1_24",(0..6).associateWith{groups[24].pmf[it]}){ns->ns.count{it<=24}},spec("sum_band20",sums){ns->ns.sum()/20*20},spec("consecutive",(0..5).associateWith{c->choose(5,c)*choose(44,6-c)/denominator}){ns->ns.sorted().zipWithNext().count{(a,b)->b==a+1}})
+    }
+    data class Outcome(val summary:String,val start:LocalDate,val end:LocalDate,val count:Int,val screened:Int,val validated:Int)
+    fun select(rows:List<Draw>,total:Int,end:LocalDate?=null):List<Draw>{require(total in totals);require(rows.zipWithNext().all{(a,b)->a.date<b.date}){"Arhivă neordonată sau duplicate"};val eligible=rows.filter{end==null||it.date<=end};require(eligible.size>=max(200,total)){"Istoric insuficient: ${eligible.size}"};return (if(total==0)eligible else eligible.takeLast(total)).map{d->require(d.numbers.size==6&&d.numbers.all{it in 1..49}){"Extragere invalidă ${d.date}"};Draw(d.date,d.numbers.toSet())}}
+    fun run(rows:List<Draw>,total:Int,end:LocalDate?=null,writer:java.io.Writer,source:String="local_archive",progress:(Int,Int)->Unit={_,_->},cancel:()->Boolean={false}):Outcome{
+        val data=select(rows,total,end);val n=data.size;val split=n*3/5;val mid=split+(n-split)/2
+        val hypotheses=linkedMapOf<String,Hyp>();fun h(f:String,id:String,desc:String):Hyp=Hyp(f,id,desc).also{check(hypotheses.put(id,it)==null)}
+        val freq=windows.associateWith{w->StatisticalEdition.categories.map{cat->h("T1","freq_${w}_$cat","Fereastră $w, categoria $cat")}}
+        val gaps=gapNames.map{h("T2","gap_$it","Absență $it runde")}
+        val transitions=Array(50){a->Array<Hyp?>(50){b->if(a==0||b==0)null else h("T3","transition_${a}_$b","Numărul $a anterior, numărul $b următor")}}
+        val lag=lags.associateWith{k->h("T4","lag_$k","Suprapunere cu extragerea de acum $k runde")}
+        val spec=shapes();val shapeTests=spec.associate{sp->sp.name to sp.categories.associateWith{a->sp.categories.associateWith{b->h("T5","shape_${sp.name}_${a}_$b","${sp.name}: $a → $b")}}}
+        val calendar=listOf(3,6).associateWith{d->(1..49).associateWith{b->h("T6","weekday_${d}_$b","Zi ISO $d, numărul $b")}}
+        val counts=windows.associateWith{IntArray(50)};val last=IntArray(50){-1}
+        for(i in data.indices){check(!cancel()){"Test oprit"};val draw=data[i];val part=if(i<split)0 else if(i<mid)1 else 2
+            // All feature memberships depend only on indices strictly less than i.
+            for(w in windows){val c=counts.getValue(w);if(i>=w){val members=Array(5){mutableListOf<Int>()};for(b in 1..49){val cat=temperature(c[b],w,6.0/49);members[StatisticalEdition.categories.indexOf(cat)].add(b)};for(k in 0..4){val m=members[k];if(m.isNotEmpty())freq.getValue(w)[k].add(part,groups[m.size],m.count{it in draw.numbers},m.size)}}}
+            val byGap=Array(6){mutableListOf<Int>()};for(b in 1..49){if(last[b]>=0){val g=i-last[b]-1;val k=when{g==0->0;g<=3->1;g<=7->2;g<=15->3;g<=30->4;else->5};byGap[k].add(b)}};for(k in 0..5){val m=byGap[k];if(m.isNotEmpty())gaps[k].add(part,groups[m.size],m.count{it in draw.numbers},m.size)}
+            if(i>0){val previous=data[i-1].numbers;for(a in previous)for(b in 1..49)transitions[a][b]!!.add(part,groups[1],if(b in draw.numbers)1 else 0,1)
+                for(sp in spec){val a=sp.value(previous);val b=sp.value(draw.numbers);for(k in sp.categories)shapeTests.getValue(sp.name).getValue(a).getValue(k).add(part,sp.probs.getValue(k),if(k==b)1 else 0,1)}}
+            for(k in lags)if(i>=k)lag.getValue(k).add(part,groups[6],data[i-k].numbers.count{it in draw.numbers},6)
+            calendar[draw.date.dayOfWeek.value]?.let{m->for(b in 1..49)m.getValue(b).add(part,groups[1],if(b in draw.numbers)1 else 0,1)}
+            for(w in windows){val c=counts.getValue(w);if(i>=w)for(b in data[i-w].numbers)c[b]--;for(b in draw.numbers)c[b]++};for(b in draw.numbers)last[b]=i
+            if(i==n-1||i%50==0)progress(i+1,n)
+        }
+        val screened=hypotheses.values.filter{it.screened};val threshold=if(screened.isEmpty())null else screened.size/0.05;val validated=screened.filter{it.valid&&it.validationLog>=ln(threshold!!)&&it.validation.delta*it.direction>0};val confirmed=validated.filter{it.consistent}
+        fun status(x:Hyp)=when{x in confirmed->"validated_stable";x in validated->"validated_not_stable";x.screened&&!x.valid->"insufficient_validation";x.screened->"not_validated";x.cells[0].rounds<30->"insufficient_discovery";else->"not_screened"}
+        val families=hypotheses.values.groupBy{it.family};val result=buildString{appendLine("${data.first().date} – ${data.last().date} · $n extrageri");appendLine("Descoperire $split · validare ${n-split} · ${hypotheses.size} ipoteze");appendLine("Candidați ${screened.size} · confirmați statistic ${validated.size} · stabili ${confirmed.size}");for((f,xs) in families){appendLine("$f: ${xs.count{it.screened}} candidați / ${xs.count{it in confirmed}} stabili");val top=xs.filter{it.screened}.maxByOrNull{it.validationLog};if(top!=null)appendLine("  ${top.id}: log-e validare ${String.format(java.util.Locale.US,"%.2f",top.validationLog)}")};append("Validarea este retrospectivă, nu prospectivă.")}
+        val report=obj("schema_version" to 1,"laboratory_version" to "4.2","source" to source,"archive_officially_verified" to false,"game" to "LOTTO_6_49","superzahl_excluded" to true,"source_draws" to data.map{obj("date" to it.date.toString(),"numbers" to it.numbers.sorted())},"windows" to windows,"lags" to lags,"method" to obj("null" to "Independent uniform six-subsets of 49 each draw; group overlap hypergeometric, single targets Bernoulli, shape target exact combinatorial probability.","split" to "First 60% discovery, remaining 40% validation, split into two blocks for stability. Earlier data may inform later features but no outcome is used to form its own features.","evidence" to "Exact conditional exponential likelihood-ratio mixtures at fixed tilts ±0.125, ±0.25, ±0.5, ±1. Discovery two-sided; validation one-sided direction chosen on discovery only. No seeds. Pooled e is exploratory.","screen" to "At least 30 informative discovery rounds and discovery e>=3. Validation e threshold m/0.05 for m screened hypotheses (conditional union bound); at least 30 validation rounds. Stable requires same direction in discovery and both validation blocks, each at least 10 informative rounds.","limitations" to "Null reference bands are descriptive normal approximations, not confidence intervals for the effect. Calendar tests are against uniform probability separately by day, not direct weekday contrast. Historical holdout is not independently untouched if archive previously examined. Repeated choices of dates/periods need separate multiplicity control. No forecast."),"periods" to listOf(0 to split,split to mid,mid to n).map{(a,b)->obj("start" to data[a].date.toString(),"end" to data[b-1].date.toString(),"draws" to b-a)},"summary" to obj("hypotheses" to hypotheses.size,"screened" to screened.size,"validation_e_threshold" to threshold,"validated" to validated.size,"stable" to confirmed.size,"families" to families.map{(f,xs)->obj("family" to f,"hypotheses" to xs.size,"screened" to xs.count{it.screened},"validated" to xs.count{it in validated},"stable" to xs.count{it in confirmed})}),"hypotheses" to hypotheses.values.map{x->obj("family" to x.family,"id" to x.id,"description" to x.description,"status" to status(x),"discovery_direction" to x.direction,"discovery" to x.cells[0].data(),"validation" to x.validation.data(x.direction),"validation_blocks" to x.cells.drop(1).map{it.data(x.direction)},"pooled_exploratory" to x.pooled.data(),"same_direction_all_blocks" to x.consistent)})
+        DualStatisticalLab.json(writer,report);writer.write("\n");writer.flush();return Outcome(result,data.first().date,data.last().date,n,screened.size,confirmed.size)
+    }
 }
