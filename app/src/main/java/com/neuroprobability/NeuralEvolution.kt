@@ -1,0 +1,94 @@
+package com.neuroprobability
+
+import java.time.LocalDate
+import kotlin.math.*
+import kotlin.random.Random
+
+/** Isolated chronological set-level experiment. No writes to Historical or Live. */
+object NeuralEvolution {
+    data class Ticket(val main:List<Int>,val extra:List<Int>,val path:List<Int>)
+    data class Match(val hits:Int,val extra:Int,val offsets:List<Int>,val extraOffsets:List<Int>){
+        val distance get()=offsets.sumOf{abs(it)}
+    }
+    data class AgentView(val id:Int,val parents:List<Int>,val age:Int,val credit:Double,val hits:Int,val extraHits:Int,val tickets:Int,val dna:List<Int>,val extraDna:List<Int>,val trials:Int,val adopted:Int,val messages:Int,val path:List<Int>,val retired:Boolean)
+    data class Round(val date:LocalDate,val population:Int,val born:List<Int>,val retired:List<Int>,val council:List<Int>,val hits:Int,val randomHits:Int,val extraHits:Int,val randomExtra:Int,val distance:Double,val randomDistance:Double,val best:Int,val messages:Int,val adopted:Int,val sets:List<Ticket>,val offsets:List<Int>)
+    data class Report(val game:Game,val contextStart:LocalDate,val contextEnd:LocalDate,val rounds:List<Round>,val agents:List<AgentView>,val limit:Int,val lastStats:String)
+    // Same information for every agent; 50 active draws, up to 100 for descriptive reference only.
+    private class Table(val game:Game,val prior:List<Draw>){
+        val active=prior.takeLast(50);val reference=prior.takeLast(100)
+        val size=game.size;val k=game.drawn;val extraSize=if(game==Game.EURO)12 else 10;val extraCount=if(game==Game.EURO)2 else 1
+        val freq=IntArray(size+1);val recent=IntArray(size+1);val ref=IntArray(size+1);val gap=IntArray(size+1){active.size};val pair=Array(size+1){IntArray(size+1)};val triple=HashMap<Int,Int>();val aux=IntArray(extraSize+1)
+        private fun key(a:Int,b:Int,c:Int):Int {val s=listOf(a,b,c).sorted();return (s[0]*64+s[1])*64+s[2]}
+        fun triples(a:Int,b:Int,c:Int)=triple[key(a,b,c)]?:0
+        init {for(d in reference)for(n in d.numbers)ref[n]++
+            for((i,d) in active.withIndex()){val ns=d.numbers.sorted();for(n in ns){freq[n]++;gap[n]=active.lastIndex-i;if(i>=active.size-10)recent[n]++};for(a in ns.indices)for(b in a+1 until ns.size){pair[ns[a]][ns[b]]++;pair[ns[b]][ns[a]]++;for(c in b+1 until ns.size){val key=key(ns[a],ns[b],ns[c]);triple[key]=(triple[key]?:0)+1}};if(extraEligible(game,d))for(n in d.extra)aux[if(game==Game.LOTTO)n+1 else n]++}
+        }
+        fun summary():String {val cats=(1..size).groupBy{temperature(freq[it],active.size,k.toDouble()/size)};return cats.entries.joinToString("\n"){(s,v)->"$s: ${v.joinToString()}"}+"\nReferință: ${reference.size} extrageri · perechi și tripleți: ${active.size} extrageri"}
+    }
+    private class Brain(val id:Int,val parents:List<Int>,val dna:IntArray,val extraDna:IntArray,val size:Int){
+        val edges=Array(size+1){DoubleArray(size+1)};val weights=DoubleArray(size+1);var age=0;var credit=1000.0;var hits=0;var extraHits=0;var tickets=0;var trials=0;var adopted=0;var messages=0;var retired=false;var weakChecks=0;var path=emptyList<Int>();val recent=java.util.ArrayDeque<Double>();var suggestedMain:IntArray?=null;var suggestedExtra:IntArray?=null;var shadowMain=dna.copyOf();var shadowExtra=extraDna.copyOf();var shadowN=0;var shadowDiff=0;var shadowExtraDiff=0;var shadowDistance=0;var shadowExtraDistance=0
+        fun view()=AgentView(id,parents,age,credit,hits,extraHits,tickets,dna.toList(),extraDna.toList(),trials,adopted,messages,path,retired)
+        fun score(base:Double):Double {val n=recent.size;return (recent.sum()+5*base)/(n+5)}
+    }
+    private fun extraEligible(g:Game,d:Draw)=if(g==Game.LOTTO)d.extra.size==1&&d.extra.all{it in 0..9} else d.date>=LocalDate.of(2022,3,25)&&d.extra.size==2&&d.extra.all{it in 1..12}
+    private fun shifted(base:List<Int>,dna:IntArray,min:Int,max:Int):List<Int>{val used=mutableSetOf<Int>();for((i,n) in base.sorted().withIndex()){val wanted=(n+dna[i]).coerceIn(min,max);val v=(min..max).filter{it !in used}.minWithOrNull(compareBy<Int>{abs(it-wanted)}.thenBy{abs(it-n)}.thenBy{it})!!;used.add(v)};return used.sorted()}
+    /** Exact hits first, then minimum absolute-distance bijection of remaining sorted numbers. */
+    fun offsets(selected:List<Int>,actual:Set<Int>):List<Int>{require(selected.size==actual.size&&selected.distinct().size==selected.size);val common=selected.toSet().intersect(actual);val pairs=selected.filter{it !in common}.sorted().zip(actual.filter{it !in common}.sorted()).toMap();return selected.sorted().map{if(it in common)0 else it-pairs.getValue(it)}}
+    fun match(t:Ticket,d:Draw,g:Game):Match=Match(t.main.count{it in d.numbers},if(extraEligible(g,d))t.extra.count{it in d.extra}else 0,offsets(t.main,d.numbers),if(extraEligible(g,d))offsets(t.extra,d.extra)else emptyList())
+    private fun baseTicket(t:Table,b:Brain,r:Random,used:IntArray):Ticket{
+        val path=mutableListOf<Int>();val base=t.k.toDouble()/t.size
+        while(path.size<t.k){val selected= (1..t.size).filter{it !in path}.maxByOrNull{n->
+            val frequency=(t.freq[n]-t.active.size*base)/sqrt(max(1.0,t.active.size*base*(1-base)))
+            val recent=(t.recent[n]-min(10,t.active.size)*base)/2.0
+            val reference=(t.ref[n]-t.reference.size*base)/sqrt(max(1.0,t.reference.size*base*(1-base)))
+            val pairs=path.sumOf{t.pair[it][n]}.toDouble()/max(1,path.size)
+            var triples=0.0;for(i in path.indices)for(j in i+1 until path.size)triples+=t.triples(path[i],path[j],n)
+            val parity=if(path.count{it%2==n%2}>=((t.k+1)/2))0.18 else 0.0
+            val edge=path.lastOrNull()?.let{b.edges[it][n]}?:0.0
+            0.15*frequency+0.12*recent+0.05*reference+0.05*min(4.0,t.gap[n]*base)+0.10*pairs+0.05*triples+edge+b.weights[n]-0.18*used[n]-parity+r.nextDouble(-0.9,0.9)
+        }!!;path.add(selected)}
+        val extra=(1..t.extraSize).map{it to (0.12*t.aux[it]+r.nextDouble(-1.0,1.0))}.sortedByDescending{it.second}.take(t.extraCount).map{if(t.game==Game.LOTTO)it.first-1 else it.first}.sorted()
+        return Ticket(path.sorted(),extra,path.toList())
+    }
+    private fun correct(t:Ticket,dna:IntArray,extraDna:IntArray,g:Game):Ticket{val m=shifted(t.main,dna,1,g.size);val x=shifted(t.extra,extraDna,if(g==Game.LOTTO)0 else 1,if(g==Game.LOTTO)9 else 12);return Ticket(m,x,t.path)}
+    private fun mutate(d:IntArray,r:Random):IntArray=d.copyOf().also{val i=r.nextInt(it.size);it[i]=(it[i]+if(r.nextBoolean())1 else -1).coerceIn(-5,5)}
+    private fun suggest(dna:IntArray,errors:List<List<Int>>,r:Random):IntArray {
+        if(errors.isEmpty())return mutate(dna,r)
+        val mean=DoubleArray(dna.size){i->errors.map{it[i].toDouble()}.average()};val i=mean.indices.maxByOrNull{abs(mean[it])}!!
+        return dna.copyOf().also{it[i]=(it[i]-mean[i].compareTo(0.0)).coerceIn(-5,5)}.let{if(it.contentEquals(dna))mutate(dna,r) else it}
+    }
+    private fun randomTicket(g:Game,r:Random)=Ticket((1..g.size).shuffled(r).take(g.drawn).sorted(),(if(g==Game.LOTTO)0..9 else 1..12).shuffled(r).take(if(g==Game.LOTTO)1 else 2).sorted(),emptyList())
+    private fun council(p:List<Brain>,base:Double):List<Brain>{val ranked=p.sortedWith(compareByDescending<Brain>{it.score(base)}.thenByDescending{it.age}.thenBy{it.id});return ranked.filter{it.age>=5&&it.score(base)>=base}.ifEmpty{ranked.take(1)}}
+    private fun selectSets(p:List<Brain>,choices:Map<Int,List<Ticket>>,limit:Int,base:Double):List<Ticket>{val all=p.flatMap{a->choices.getValue(a.id).map{it to a.score(base)}}.distinctBy{it.first.main to it.first.extra}.toMutableList();val out=mutableListOf<Ticket>();while(out.size<limit&&all.isNotEmpty()){val best=all.maxByOrNull{(t,s)->s-0.04*out.sumOf{old->old.main.count{it in t.main}}/max(1,out.size)}!!;out.add(best.first);all.remove(best)};return out}
+    fun run(game:Game,rows:List<Draw>,start:LocalDate,count:Int,limit:Int=5,seed:Int=2026,cancel:()->Boolean={false},progress:(Int,Int)->Unit={_,_->}):Report{
+        require(count in 1..500&&limit in 1..50);require(rows.zipWithNext().all{(a,b)->a.date<b.date});require(rows.all{it.numbers.size==game.drawn&&it.numbers.all{n->n in 1..game.size}})
+        val first=rows.indexOfFirst{it.date>=start};require(first>=50&&first+count<=rows.size){"Sunt necesare 50 extrageri anterioare și $count extrageri de test."}
+        val rng=Random(seed);val baseline=Random(seed xor 0x7f31);val base=game.drawn.toDouble()/game.size;val expected=game.drawn*base;val extraN=if(game==Game.LOTTO)1 else 2
+        var nextId=1;val active=MutableList(10){Brain(nextId++,emptyList(),IntArray(game.drawn){rng.nextInt(-2,3)},IntArray(extraN){rng.nextInt(-2,3)},game.size)};val dead=mutableListOf<AgentView>();val reports=mutableListOf<Round>();var leaders=active.toList();var stats=""
+        for(i in first until first+count){check(!cancel()){"Test întrerupt"};val table=Table(game,rows.subList(max(0,i-100),i));stats=table.summary();val choices=linkedMapOf<Int,List<Ticket>>();val shadows=linkedMapOf<Int,List<Ticket>>()
+            for(a in active){if(a.shadowN==0){a.shadowMain=a.suggestedMain?:mutate(a.dna,rng);a.shadowExtra=a.suggestedExtra?:mutate(a.extraDna,rng)};val used=IntArray(game.size+1);val raw=List(5){baseTicket(table,a,rng,used).also{v->v.main.forEach{used[it]++}}};choices[a.id]=raw.map{correct(it,a.dna,a.extraDna,game)};shadows[a.id]=raw.map{correct(it,a.shadowMain,a.shadowExtra,game)}}
+            val currentLeaders=leaders.filter{it in active}.ifEmpty{active.toList()};val preferred=selectSets(currentLeaders,choices,limit,base).toMutableList();if(preferred.size<limit){val seen=preferred.map{it.main to it.extra}.toMutableSet();for(t in selectSets(active,choices,limit+0,base))if(preferred.size<limit&&seen.add(t.main to t.extra))preferred.add(t)}
+            // Additional candidates from all agents if the council has fewer than requested. No use of current result.
+            if(preferred.size<limit){val seen=preferred.map{it.main to it.extra}.toMutableSet();for(t in choices.values.flatten())if(preferred.size<limit&&seen.add(t.main to t.extra))preferred.add(t)}
+            require(preferred.size==limit){"Prea puține seturi distincte pentru $limit"};val reference=mutableListOf<Ticket>();while(reference.size<limit){val t=randomTicket(game,baseline);if(reference.none{it.main==t.main&&it.extra==t.extra})reference.add(t)}
+            val row=rows[i];val scored=preferred.map{match(it,row,game)};val refScores=reference.map{match(it,row,game)};val own=linkedMapOf<Int,List<Match>>();var adopted=0;var messages=0
+            for(a in active){val ts=choices.getValue(a.id);val m=ts.map{match(it,row,game)};val shadow=shadows.getValue(a.id).map{match(it,row,game)};own[a.id]=m;val h=m.sumOf{it.hits};val x=m.sumOf{it.extra};a.age++;a.hits+=h;a.extraHits+=x;a.tickets+=5;a.credit=(a.credit+20*(h-5*expected)-2).coerceIn(0.0,100000.0);a.recent.addLast(h/5.0/game.drawn);if(a.recent.size>20)a.recent.removeFirst()
+                a.shadowN++;a.trials++;a.shadowDiff+=shadow.sumOf{it.hits}-h;a.shadowExtraDiff+=shadow.sumOf{it.extra}-x;a.shadowDistance+=m.sumOf{it.distance}-shadow.sumOf{it.distance};a.shadowExtraDistance+=m.sumOf{it.extraOffsets.sumOf{v->abs(v)}}-shadow.sumOf{it.extraOffsets.sumOf{v->abs(v)}}
+                // Evaluate shadow on five future rounds, separately for main and extra. No reward for proximity alone.
+                if(a.shadowN>=5){var changed=false;if(a.shadowDiff>0){a.shadowMain.copyInto(a.dna);changed=true};if(a.shadowExtraDiff>0){a.shadowExtra.copyInto(a.extraDna);changed=true};if(changed){a.adopted++;adopted++};a.shadowN=0;a.shadowDiff=0;a.shadowExtraDiff=0;a.shadowDistance=0;a.shadowExtraDistance=0}
+                for(t in ts){for(n in t.main)a.weights[n]=(a.weights[n]+0.015*((if(n in row.numbers)1.0 else 0.0)-base)).coerceIn(-0.6,0.6);for((u,v) in t.path.zipWithNext())a.edges[u][v]=(a.edges[u][v]+0.02*((if(v in row.numbers)1.0 else 0.0)-base)).coerceIn(-0.6,0.6)};a.path=ts.first().path;a.suggestedMain=suggest(a.dna,m.map{it.offsets},rng);a.suggestedExtra=suggest(a.extraDna,m.map{it.extraOffsets}.filter{it.isNotEmpty()},rng)
+            }
+            // Exchange at shared nodes every round. Use prior/recent performance and preserve diversity.
+            val ranked=active.sortedByDescending{it.score(base)};for(a in active){val donor=ranked.firstOrNull{b->b!==a&&b.score(base)>a.score(base)&&b.path.zipWithNext().any{(u,v)->a.path.zipWithNext().any{(x,y)->u==x&&v!=y}}}?:continue;for((u,v) in donor.path.zipWithNext())if(u in a.path)a.edges[u][v]=(0.98*a.edges[u][v]+0.02*donor.edges[u][v]).coerceIn(-0.6,0.6);a.messages++;messages++}
+            val born=mutableListOf<Int>();val retired=mutableListOf<Int>();val round=i-first+1
+            // Explore after a deficient round; existing untested offspring get priority over repeated births.
+            // Safety guard is resource-based, with a bounded per-agent estimate and bounded experiment duration.
+            val runtime=Runtime.getRuntime();val free=runtime.maxMemory()-(runtime.totalMemory()-runtime.freeMemory());val room=(free/8/(128*1024L)-active.size).coerceAtLeast(0)
+            val weak=ranked.filter{own.getValue(it.id).sumOf{m->m.hits}<5*expected};val juvenile=active.count{it.age<5&&it.parents.isNotEmpty()}
+            if(weak.size*2>=active.size&&juvenile==0&&room>=2){val parent=ranked.first();val partner=ranked.drop(1).firstOrNull{b->b.path.intersect(parent.path.toSet()).isNotEmpty()&& !b.dna.contentEquals(parent.dna)}?:ranked.getOrNull(1);if(partner!=null&&parent.credit>=75&&partner.credit>=75){parent.credit-=75;partner.credit-=75;repeat(2){childIndex->val dna=IntArray(game.drawn){j->if((j+childIndex)%2==0)parent.dna[j]else partner.dna[j]};val xd=IntArray(extraN){j->if((j+childIndex)%2==0)parent.extraDna[j]else partner.extraDna[j]};val child=Brain(nextId++,listOf(parent.id,partner.id),mutate(dna,rng),mutate(xd,rng),game.size);for(u in 1..game.size){child.weights[u]=(parent.weights[u]+partner.weights[u])*0.25;for(v in 1..game.size)child.edges[u][v]=(parent.edges[u][v]+partner.edges[u][v])*0.25};active.add(child);born.add(child.id)}}}
+            if(round%5==0){for(a in active.toList()){if(a.age>=10&&a.score(base)<base*0.75)a.weakChecks++ else a.weakChecks=0;if(a.weakChecks>=2&&active.size>2){a.retired=true;dead.add(a.view());active.remove(a);retired.add(a.id)}};leaders=council(active,base)}
+            reports.add(Round(row.date,active.size,born,retired,currentLeaders.map{it.id},scored.sumOf{it.hits},refScores.sumOf{it.hits},scored.sumOf{it.extra},refScores.sumOf{it.extra},scored.map{it.distance.toDouble()/game.drawn}.average(),refScores.map{it.distance.toDouble()/game.drawn}.average(),scored.maxOf{it.hits},messages,adopted,preferred,scored.first().offsets));progress(round,count)
+        }
+        return Report(game,rows[first-50].date,rows[first-1].date,reports,dead+active.map{it.view()},limit,stats)
+    }
+}

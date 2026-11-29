@@ -21,7 +21,7 @@ class MainActivity:Activity(){
     private lateinit var screenScroll:ScrollView
     private lateinit var gamePicker:Spinner
     private lateinit var viewPicker:Spinner
-    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea")
+    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.1")
     private fun go(page:Int,remember:Boolean=true){
         if(page !in pageNames.indices)return
         if(tab!=page&&remember){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0)}
@@ -212,7 +212,7 @@ class MainActivity:Activity(){
         val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(12,18,26))};val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(4))};shell.addView(header);val scroll=ScrollView(this).apply{addView(root);isFillViewport=true};screenScroll=scroll;shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);shell.setOnApplyWindowInsetsListener{v,i->if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom)};i}
         fun label(s:String)=TextView(this).apply{text=s;textSize=16f;setTextColor(Color.WHITE)}
         fun button(s:String,action:()->Unit){controls.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);minHeight=dp(48);minimumHeight=dp(48);setPadding(8,8,8,8);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        header.addView(label("NEUROPROBABILITY / 2.7").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
+        header.addView(label("NEUROPROBABILITY / 3.1").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
         fun navRow(parent:LinearLayout,items:List<Pair<String,()->Unit>>){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((name,action) in items){row.addView(Button(this).apply{text=name;textSize=12f;setAllCaps(false);minHeight=dp(44);minimumHeight=dp(44);setPadding(dp(3),0,dp(3),0);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(48),1f))};parent.addView(row)}
         navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Meniu" to {android.app.AlertDialog.Builder(this).setTitle("Navigare").setItems(pageNames.toTypedArray()){_,which->go(which)}.show()}))
         val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};shell.addView(bottom)
@@ -392,10 +392,45 @@ class MainActivity:Activity(){
         uiButton(detailCard,if(comparisonAdvanced)"Ascunde analiza matematică" else "Analiză matematică avansată"){comparisonAdvanced=!comparisonAdvanced;showTab()}
         showCompactTraces(detailCard,prefs.getString(NetworkReports.key(g,"detail-$comparisonDetail"),"—")?:"—",rows.lastOrNull())
     }
+    private val neuralReports=mutableMapOf<Game,NeuralEvolution.Report>()
+    @Volatile private var neuralBusy=false
+    @Volatile private var neuralCancel=false
+    private var neuralStatus=""
+    private var neuralDetails=false
+    private fun neuralPage(){
+        val g=engine.game;val rows=archive.draws;val c=card(panel,"Neural Evolution 3.1 · ${gameName(g)}",uiBlue)
+        uiText(c,"Laborator independent · 10 fondatori · 50 extrageri active · 5 seturi per agent. Nu schimbă Historical sau Live.",uiMuted,13f)
+        if(neuralBusy){uiText(c,neuralStatus,uiAmber,14f,true);uiButton(c,"Oprește testul"){neuralCancel=true};return}
+        if(rows.size<51){uiText(c,"Actualizează arhiva: sunt necesare minimum 51 extrageri.",uiRed);return}
+        val defaultCount=minOf(50,rows.size-50)
+        fun input(title:String,value:String,numeric:Boolean):EditText{uiText(c,title,uiMuted,13f);return EditText(this).apply{setText(value);setTextColor(Color.WHITE);if(numeric)inputType=android.text.InputType.TYPE_CLASS_NUMBER;c.addView(this)}}
+        val from=input("Prima extragere de test (AAAA-LL-ZZ)",rows[rows.size-defaultCount].date.toString(),false)
+        val count=input("Runde de test (1–500)",defaultCount.toString(),true)
+        val sets=input("Seturi ale consiliului per rundă (1–50)","5",true)
+        val seed=input("Sămânță reproductibilă", "2026",true)
+        uiText(c,"Cele 50 extrageri anterioare formează contextul inițial. Referința de frecvență folosește până la 100 de extrageri anterioare din arhiva locală. Rezultatul fiecărei runde este dezvăluit abia după alegere.",uiMuted,12f)
+        uiButton(c,"START · Test cronologic"){try{
+            require(!training&&!syncing&&!running){"Oprește activitatea V3.0 înainte de test"};val d=java.time.LocalDate.parse(from.text.toString());val n=count.text.toString().toInt();val k=sets.text.toString().toInt();val sd=seed.text.toString().toInt();require(n in 1..500&&k in 1..50)
+            neuralBusy=true;neuralCancel=false;neuralStatus="Pornire…";showTab()
+            Thread{val result=runCatching{NeuralEvolution.run(g,rows,d,n,k,sd,{neuralCancel||isFinishing||isDestroyed}){done,total->if(done==1||done%5==0||done==total)runOnUiThread{neuralStatus="Runde $done / $total";if(tab==17&&!isFinishing&&!isDestroyed)showTab()}}};runOnUiThread{neuralBusy=false;result.onSuccess{neuralReports[g]=it;neuralStatus="Test complet"}.onFailure{neuralStatus=it.message?:"Test eșuat"};if(!isFinishing&&!isDestroyed&&tab==17)showTab()}}.start()
+        }catch(e:Exception){Toast.makeText(this,e.message?:"Parametri incorecți",Toast.LENGTH_LONG).show()}}
+        if(neuralStatus.isNotEmpty())uiText(c,neuralStatus,uiAmber,13f)
+        val report=neuralReports[g]?:return;val rr=report.rounds;val last=rr.last();val total=rr.size*report.limit*g.drawn
+        val result=card(panel,"Rezultat · ${rr.first().date} – ${last.date}",uiGreen)
+        uiText(result,"Context: ${report.contextStart} – ${report.contextEnd}\nAgenți activi: ${last.population} · născuți ${rr.sumOf{it.born.size}} · retrași ${rr.sumOf{it.retired.size}}\nComunicări ${rr.sumOf{it.messages}} · corecții adoptate ${rr.sumOf{it.adopted}}\nReușite principale ${rr.sumOf{it.hits}}/$total vs aleatoriu ${rr.sumOf{it.randomHits}}/$total\nExtra (reguli eligibile): ${rr.sumOf{it.extraHits}} vs ${rr.sumOf{it.randomExtra}}\nDistanță medie: ${"%.2f".format(rr.map{it.distance}.average())} vs aleatoriu ${"%.2f".format(rr.map{it.randomDistance}.average())}",Color.WHITE,14f)
+        val graph=object:View(this){val paint=Paint(Paint.ANTI_ALIAS_FLAG);override fun onDraw(canvas:Canvas){super.onDraw(canvas);val peak=maxOf(10,rr.maxOf{it.population});paint.color=uiMuted;paint.textSize=dp(12).toFloat();canvas.drawText("Populație · max $peak",dp(5).toFloat(),dp(16).toFloat(),paint);paint.color=uiGreen;paint.strokeWidth=dp(2).toFloat();for(i in 1 until rr.size){val x1=(i-1)*width.toFloat()/maxOf(1,rr.size-1);val x2=i*width.toFloat()/maxOf(1,rr.size-1);val y1=height-8-(height-dp(25))*rr[i-1].population.toFloat()/peak;val y2=height-8-(height-dp(25))*rr[i].population.toFloat()/peak;canvas.drawLine(x1,y1,x2,y2,paint)}}};result.addView(graph,LinearLayout.LayoutParams(-1,dp(130)))
+        val lastCard=card(panel,"Ultima rundă istorică · ${last.date}",uiBlue);uiText(lastCard,"Consiliu folosit: ${last.council.joinToString{ "A$it" }} · cel mai bun set ${last.best}/${g.drawn} · Δ primul set ${last.offsets.joinToString()}",uiMuted,13f)
+        last.sets.forEachIndexed{i,t->uiText(lastCard,"${i+1}. ${t.main.joinToString(" · ")} | Extra ${t.extra.joinToString(" · ")}",Color.WHITE,14f)}
+        val agents=card(panel,"Agenți · identitate permanentă",uiBlue)
+        report.agents.filter{!it.retired}.sortedByDescending{it.credit}.take(20).forEach{a->uiText(agents,"A${a.id} · ${a.age} runde · ${a.credit.toInt()} NC · ${a.hits}/${a.tickets*g.drawn}\nADN ${a.dna.joinToString()} | Extra ${a.extraDna.joinToString()}\nPărinți ${a.parents.joinToString().ifEmpty{"fondator"}} · mesaje ${a.messages} · adoptări ${a.adopted}\nTraseu ${a.path.joinToString(" → ")}",Color.WHITE,13f)}
+        uiButton(agents,if(neuralDetails)"Ascunde jurnalul" else "Arată jurnalul complet"){neuralDetails=!neuralDetails;showTab()}
+        if(neuralDetails){val log=card(panel,"Jurnal cronologic",uiBlue);rr.asReversed().forEach{r->uiText(log,"${r.date} · ${r.population} agenți · +${r.born.joinToString()} −${r.retired.joinToString()} · ${r.hits} vs ${r.randomHits} · mesaje ${r.messages} · adoptări ${r.adopted}",uiMuted,12f)};uiText(log,report.lastStats,uiMuted,12f)}
+        uiText(panel,"Experiment temporar: raportul rămâne în memoria ecranului până la închiderea aplicației. Nu produce sesiuni Live.",uiAmber,12f)
+    }
     private fun showTab(){if(!::panel.isInitialized)return;panel.removeAllViews();main.visibility=if(tab==0)View.VISIBLE else View.GONE
         fun text(s:String){val color=when{ s.startsWith("SECURITATE")||s.startsWith("AUDIT")||s.startsWith("INTEGRITATE")||s.startsWith("STRATEGII")->uiBlue;s.startsWith("Eroare")||s.startsWith("Offline")->uiRed;s.startsWith("Antrenament complet")||s.startsWith("Sesiune salvată")->uiGreen;else->Color.WHITE};uiText(panel,s,color,14f)}
         fun b(s:String,action:()->Unit){panel.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        when(tab){16->{showNetworkReport()};13->{
+        when(tab){17->{neuralPage()};16->{showNetworkReport()};13->{
             uiText(panel,"Centru de comandă",Color.WHITE,21f,true)
             uiText(panel,"Alege jocul și urmărește starea memoriei.",uiMuted,13f)
             for(g in listOf(Game.EURO,Game.LOTTO)){
@@ -419,7 +454,8 @@ class MainActivity:Activity(){
             b("Optimizare rețea · populație reală"){go(16)}
             b("Arhivă / Introdu rezultat manual"){go(2)}
             b("Memorie JSON / salvare externă"){go(11)};vaultPanel(panel)
-            b("Laborator avansat"){go(15)}
+            b("START · Neural Evolution 3.1"){go(17)}
+            b("Laborator avansat · V3.0"){go(15)}
         };14->{
             text("SETĂRI · ${gameName(engine.game)}");vaultPanel(panel)
             text("Automatizarea Live și filtrul sunt comune ambelor jocuri. Evoluția și antrenamentul în fundal sunt individuale.")
