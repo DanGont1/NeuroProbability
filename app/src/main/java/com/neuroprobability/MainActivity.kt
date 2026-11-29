@@ -21,7 +21,7 @@ class MainActivity:Activity(){
     private lateinit var screenScroll:ScrollView
     private lateinit var gamePicker:Spinner
     private lateinit var viewPicker:Spinner
-    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.6 (arhivat)","Statistical Edition 3.8","Tablou statistic","Eurojackpot")
+    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.6 (arhivat)","Statistical Edition 3.9","Tablou statistic","Eurojackpot")
     private fun go(page:Int,remember:Boolean=true){
         if(page !in listOf(2,13,14,18,19,20))return
         if(tab!=page&&remember){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0)}
@@ -216,7 +216,7 @@ class MainActivity:Activity(){
         val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(12,18,26))};val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(4))};shell.addView(header);val scroll=ScrollView(this).apply{addView(root);isFillViewport=true};screenScroll=scroll;shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);shell.setOnApplyWindowInsetsListener{v,i->if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom)};i}
         fun label(s:String)=TextView(this).apply{text=s;textSize=16f;setTextColor(Color.WHITE)}
         fun button(s:String,action:()->Unit){controls.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);minHeight=dp(48);minimumHeight=dp(48);setPadding(8,8,8,8);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        header.addView(label("NEUROPROBABILITY / 3.8").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
+        header.addView(label("NEUROPROBABILITY / 3.9").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
         fun navRow(parent:LinearLayout,items:List<Pair<String,()->Unit>>){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((name,action) in items){row.addView(Button(this).apply{text=name;textSize=12f;setAllCaps(false);minHeight=dp(44);minimumHeight=dp(44);setPadding(dp(3),0,dp(3),0);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(48),1f))};parent.addView(row)}
         navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Setări" to {go(14)}))
         val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};shell.addView(bottom)
@@ -419,20 +419,44 @@ class MainActivity:Activity(){
         val t=StatisticalEdition.Table(mainRows,statWindow());val results=agents.map{t.generate(it)}
         val oldContext=prefs.getString("stat38-last-context",null)?.let{runCatching{java.time.LocalDate.parse(it)}.getOrNull()}
         if(oldContext!=null&&t.end>oldContext){val fresh=rows.filter{it.date>oldContext};prefs.edit().putString("stat38-new-draws","${fresh.size} extrageri noi de la $oldContext. Ultimele: "+fresh.takeLast(10).joinToString("\n"){d->"${d.date}: ${d.numbers.sorted().joinToString()}"}).apply()}
-        val pending=prefs.getString("stat37-pending",null)
-        if(pending!=null){val lines=pending.lines();val date=runCatching{java.time.LocalDate.parse(lines.first())}.getOrNull();val next=if(date==null)null else rows.firstOrNull{it.date>date}
-            if(next!=null){val evaluated=lines.drop(1).mapNotNull{l->val p=l.split(':');if(p.size!=3)null else {val nums=p[2].split(',').mapNotNull{it.toIntOrNull()};"A${p[0]} · set ${p[1]}: ${nums.count{it in next.numbers}}/6 · confirmate ${nums.filter{it in next.numbers}.joinToString().ifEmpty{"—"}} · neconfirmate ${nums.filter{it !in next.numbers}.joinToString().ifEmpty{"—"}}"}};prefs.edit().putString("stat37-last-evaluation","Bază $date → extragere ${next.date}: ${next.numbers.sorted().joinToString()}\n${evaluated.joinToString("\n")}").apply()}}
-        val snapshot=buildString{appendLine(t.end);results.forEach{a->a.tickets.forEachIndexed{i,b->appendLine("${a.agent.id}:${i+1}:${b.numbers.joinToString(",")}")}}}.trimEnd()
-        prefs.edit().putString("stat37-pending",snapshot).putString("stat38-last-context",t.end.toString()).apply();statisticalKey=key;statisticalTable=t;statisticalResults=results
+        var journal=statJournal()
+        if(!prefs.getBoolean("stat39-migrated",false)){prefs.getString("stat37-pending",null)?.let{raw->journal=StatisticalEdition.record(journal,StatisticalEdition.legacy(raw))}}
+        val settled=StatisticalEdition.settle(journal,rows)
+        val latest=settled.lastOrNull{it.evaluated!=null}
+        val recorded=StatisticalEdition.record(settled,StatisticalEdition.capture(t,results,java.time.Instant.now().toString()))
+        val edit=prefs.edit().putString("stat39-journal",StatisticalEdition.encode(recorded)).putBoolean("stat39-migrated",true).putString("stat38-last-context",t.end.toString())
+        if(latest!=null)edit.putString("stat37-last-evaluation",StatisticalEdition.journalText(listOf(latest)))
+        check(edit.commit()){ "Jurnalul nu a putut fi salvat" }
+        statisticalKey=key;statisticalTable=t;statisticalResults=results
     }
+    private fun statJournal()=StatisticalEdition.decode(prefs.getString("stat39-journal","").orEmpty())
+    @Volatile private var statTestBusy=false
+    @Volatile private var statTestStatus=""
+    private var statTestReport=""
+    private fun statExport(name:String,content:String){exportCsv=content;startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,name)},703)}
+    private fun statEvaluation(parent:LinearLayout){
+        val box=card(parent,"Jurnal permanent · clasament",uiGreen)
+        val journal=statJournal();val live=journal.filter{it.version=="3.9"};val ranks=StatisticalEdition.ranking(live)
+        uiText(box,"${live.count{it.evaluated!=null}} extrageri evaluate · ${live.count{it.evaluated==null}} în așteptare. Prima selecție salvată pe dată de context și versiune rămâne fixă. Seturile vechi 3.8 sunt arhivate separat.",uiMuted,12f)
+        for(a in ranks)uiText(box,"A${a.id} · 3+ ${a.three}/${a.tickets} (${statFormat(a.rate*100)}%) · exacte ${a.hits}/${a.tickets*6} · 0–6 ${a.hist}",Color.WHITE,13f)
+        uiButton(box,"Exportă jurnalul permanent"){statExport("NeuroProbability-jurnal-3.9.txt",StatisticalEdition.journalText(journal))}
+        val t=card(parent,"Test retrospectiv · fără antrenament",uiBlue)
+        uiText(t,"Ultimele 1–100 de extrageri evaluate cronologic. Fiecare folosește doar cele ${statWindow()} anterioare; profilurile actuale rămân fixe. Rezultatele nu intră în jurnalul prospectiv.",uiMuted,12f)
+        val n=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;setText("50")};t.addView(n)
+        uiText(t,statTestStatus,uiAmber,12f)
+        uiButton(t,if(statTestBusy)"Test în curs" else "START · test retrospectiv"){if(!statTestBusy){val count=n.text.toString().toIntOrNull();val w=statWindow();val rows=archive.draws.toList();val agents=statisticalAgents();if(count==null||count !in 1..100||rows.size<w+count){Toast.makeText(this,"Alege 1–100 runde și verifică arhiva",Toast.LENGTH_LONG).show()}else{statTestBusy=true;statTestStatus="Calcul: 0/$count";showTab();Thread{try{val report=StatisticalEdition.backtest(rows,w,count,agents){i,total->statTestStatus="Calcul: $i/$total"};val result=report.report();runOnUiThread{statTestReport=result;prefs.edit().putString("stat39-last-test",result).apply();statTestStatus="Finalizat · $count runde";statTestBusy=false;if(tab in listOf(13,18))showTab()}}catch(e:Exception){runOnUiThread{statTestStatus="Eroare: ${e.message}";statTestBusy=false;if(tab in listOf(13,18))showTab()}}}.start()}}}
+        if(statTestReport.isEmpty())statTestReport=prefs.getString("stat39-last-test", "").orEmpty()
+        if(statTestReport.isNotEmpty()){uiText(t,statTestReport.substringBefore("DETALII RETROSPECTIVE"),uiMuted,12f);uiButton(t,"Exportă testul retrospectiv TXT"){statExport("NeuroProbability-retrospectiv-3.9.txt",statTestReport)}}
+    }
+
     private fun statTable(parent:LinearLayout,t:StatisticalEdition.Table,full:Boolean){
         val box=card(parent,"Tablou comun · ${t.window} extrageri",uiGreen)
         uiText(box,"${t.start} → ${t.end}\n${t.window*6} apariții principale · ${t.window*15} perechi · ${t.window*20} tripleți",uiMuted,13f)
         for(cat in StatisticalEdition.categories.reversed()){val ns=t.stats.values.filter{it.category==cat}.sortedByDescending{it.counts.last()};uiText(box,"${tempLabel(cat)} (${ns.size})",tempColor(cat),14f,true);uiText(box,ns.joinToString(" · "){"${it.number} (${it.counts.last()})"}.ifEmpty{"—"},tempColor(cat),12f)}
-        uiText(box,"Structuri termice observate înainte de fiecare extragere (primele 10 = context)",uiBlue,13f,true)
+        uiText(box,"Structuri termice · fereastră fixă 25 (primele 25 = context; distinct de topul 50/100)",uiBlue,13f,true)
         t.topCompositions().take(if(full)30 else 3).forEach{(v,n)->uiText(box,"${StatisticalEdition.describeComposition(v)} : $n/${t.thermalSamples}",uiMuted,12f)}
         if(full){uiText(box,"Număr | ${t.activeWindows.joinToString(" / ")} | absență | categorie",uiBlue,13f,true)
-            t.stats.values.sortedByDescending{it.counts.last()}.forEach{s->val e=t.gapEvidence(s.number);uiText(box,"${s.number} | ${s.counts.joinToString(" / ")} | ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} | ${s.category} · ${statFormat(s.observedPercent)}%\nReveniri după absență ${e.bin}: ${statRate(e.own)} · grup ${statRate(e.pooled)}",tempColor(s.category),12f)}
+            t.stats.values.sortedByDescending{it.counts.last()}.forEach{s->val e=t.gapEvidence(s.number);val interval=t.interval(s.number);uiText(box,"${s.number} | ${s.counts.joinToString(" / ")} | ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} | ${s.category} · ${statFormat(s.observedPercent)}%\nReveniri după absență ${e.bin}: ${statRate(e.own)} · grup ${statRate(e.pooled)}\nIntervale complete: ${interval.count} · medie absențe ${interval.mean?.let{statFormat(it)}?:"—"} · mediană ${interval.median?.let{statFormat(it)}?:"—"} · maxim ${interval.max?:"—"}",tempColor(s.category),12f)}
             uiText(box,"Perechi · top 20",uiBlue,14f,true);t.topPairs().take(20).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/${t.window}",uiMuted,12f)}
             uiText(box,"Tripleți · top 20",uiBlue,14f,true);t.topTriples().take(20).forEach{uiText(box,"${it.numbers.joinToString(" – ")} : ${it.count}/${t.window}",uiMuted,12f)}
             for((name,d) in t.distributions()){uiText(box,name,uiBlue,13f,true);uiText(box,d.entries.joinToString(" · "){"${it.key}: ${it.value}"},uiMuted,12f)}
@@ -440,7 +464,7 @@ class MainActivity:Activity(){
         }else uiButton(box,"Deschide tabelul complet"){go(19)}
     }
     private fun statisticalPage(){
-        val c=card(panel,"Lotto 6/49 · Statistical Edition 3.8",uiGreen)
+        val c=card(panel,"Lotto 6/49 · Statistical Edition 3.9",uiGreen)
         uiText(c,"Sursa locală: ${archive.draws.lastOrNull()?.date?:"—"} · ${archive.draws.size} extrageri disponibile",uiMuted,13f)
         uiText(c,"Selectează fereastra statistică comună",Color.WHITE,14f,true)
         val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};c.addView(row)
@@ -461,16 +485,19 @@ class MainActivity:Activity(){
         uiText(log,"STATISTICĂ · Recalculat tabloul comun: frecvențe, temperaturi, absențe, perechi, tripleți și structuri. Superzahl exclus.",uiGreen,13f)
         val labels=listOf("Frecvență peste/sub medie","Recent peste/sub medie proprie","Absență ≥8 / sub 8")
         for(i in labels.indices)uiText(log,"${labels[i]} · ${statRate(t.featureEvidence(i,true))} / ${statRate(t.featureEvidence(i,false))}",uiMuted,12f)
+        statEvaluation(panel)
+        val saved=statJournal().firstOrNull{it.context==t.end&&it.version=="3.9"}
+        if(saved!=null&&saved.sets!=StatisticalEdition.capture(t,agents,"").sets)uiText(panel,"Atenție: configurația curentă este o previzualizare. Prima selecție salvată pentru ${t.end} rămâne cea evaluată în jurnal.",uiAmber,13f)
         statTable(panel,t,false)
         for(a in agents){val box=card(panel,"A${a.agent.id} · ${a.agent.label}",uiBlue)
             uiText(box,"Am comparat ${a.candidates} combinații candidate din același tablou. Ponderi efective F / recent / absență / grupuri / structură: ${a.effective.values().joinToString(" / "){statFormat(it)}}",uiMuted,13f)
             for((i,b) in a.tickets.withIndex()){uiText(box,"Pronostic ${i+1} · scor intern ${statFormat(b.score)}",uiBlue,14f,true);chips(box,b.numbers,Color.WHITE)
-                for((j,n) in b.numbers.withIndex()){val s=t.stats.getValue(n);val e=t.gapEvidence(n);uiText(box,"$n · ${s.category} · ${s.counts.last()}/${t.window} (${statFormat(s.observedPercent)}%) · absent ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} · reveniri ${statRate(e.own)} · contribuție ${statFormat(b.contributions[j])}",tempColor(s.category),12f)}
-                val s=b.shape;uiText(box,"${StatisticalEdition.describeComposition(s.temperatures)} · observat ${b.shapeCounts[0]}/${t.thermalSamples}\nImpare ${s.odd} / pare ${6-s.odd} · 1–24: ${s.low} · sumă ${s.sum} · consecutive ${s.consecutive} · repetate ${s.repeated}\nCompatibilitate descriptivă ${statFormat(b.compatibility)}/100 (nu șansă de câștig)",uiMuted,12f)}
+                for((j,n) in b.numbers.withIndex()){val s=t.stats.getValue(n);val e=t.gapEvidence(n);uiText(box,"$n · ${s.category} · ${s.counts.last()}/${t.window} (${statFormat(s.observedPercent)}%) · absent ${if(s.gapKnown)s.gap.toString() else "≥${s.gap}"} · reveniri ${statRate(e.own)} · categorie la 25: ${t.structureCategory(n)} · scor numeric brut ${statFormat(b.contributions[j])}",tempColor(s.category),12f)}
+                val s=b.shape;uiText(box,"Structură la 25 extrageri: ${StatisticalEdition.describeComposition(s.temperatures)} · observat ${b.shapeCounts[0]}/${t.thermalSamples}\nImpare ${s.odd} / pare ${6-s.odd} · 1–24: ${s.low} · sumă ${s.sum} · consecutive ${s.consecutive} · repetate ${s.repeated}\nCompatibilitate descriptivă ${statFormat(b.compatibility)}/100 (nu șansă de câștig)",uiMuted,12f)}
         }
         val final=card(panel,"Rezultat · ${agents.size*2} seturi calculate",uiGreen);for(a in agents)a.tickets.forEachIndexed{i,b->uiText(final,"A${a.agent.id}.${i+1} · ${b.numbers.joinToString(" – ")}",Color.WHITE,14f,true)}
         uiText(final,"Frecvențele și revenirile sunt descriptive. Fiecare număr are aceeași probabilitate teoretică 6/49 = 12,24% la o extragere echitabilă. Nu există un număr obligat să iasă.",uiMuted,12f)
-        uiButton(final,"Exportă jurnalul TXT"){exportCsv=buildString{appendLine("Statistical Edition 3.8 · ${t.start} – ${t.end} · ${t.window} extrageri");appendLine("Extrageri principale folosite:");t.draws.forEach{d->appendLine("${d.date}: ${d.numbers.sorted().joinToString()}")};t.topCompositions().forEach{(v,n)->appendLine("Structură ${StatisticalEdition.describeComposition(v)}: $n/${t.thermalSamples}")};t.distributions().forEach{(name,d)->appendLine("$name: $d")};t.stats.values.forEach{s->appendLine("${s.number} ${s.counts} ${s.category} absență ${s.gap} reveniri ${statRate(t.gapEvidence(s.number).own)}")};t.topPairs().forEach{appendLine("Pereche ${it.numbers}: ${it.count}")};t.topTriples().forEach{appendLine("Triplet ${it.numbers}: ${it.count}")};agents.forEach{a->appendLine("A${a.agent.id} ${a.effective.values()} candidați ${a.candidates}");a.tickets.forEach{appendLine("${it.numbers} ${it.shape} scor=${it.score} contribuții=${it.contributions}")}};appendLine(prefs.getString("stat37-last-evaluation",null).orEmpty())};startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-statistic-${t.end}.txt")},703)}
+        uiButton(final,"Exportă jurnalul TXT"){exportCsv=buildString{appendLine("Statistical Edition 3.9 · ${t.start} – ${t.end} · ${t.window} extrageri");appendLine("Extrageri principale folosite:");t.draws.forEach{d->appendLine("${d.date}: ${d.numbers.sorted().joinToString()}")};t.topCompositions().forEach{(v,n)->appendLine("Structură la 25 ${StatisticalEdition.describeComposition(v)}: $n/${t.thermalSamples}")};t.distributions().forEach{(name,d)->appendLine("$name: $d")};t.stats.values.forEach{s->appendLine("${s.number} ${s.counts} ${s.category} absență ${s.gap} reveniri ${statRate(t.gapEvidence(s.number).own)} intervale ${t.interval(s.number)}")};t.topPairs().forEach{appendLine("Pereche ${it.numbers}: ${it.count}")};t.topTriples().forEach{appendLine("Triplet ${it.numbers}: ${it.count}")};agents.forEach{a->appendLine("A${a.agent.id} ${a.effective.values()} candidați ${a.candidates}");a.tickets.forEach{appendLine("${it.numbers} ${it.shape} scor=${it.score} contribuții=${it.contributions}")}};appendLine(StatisticalEdition.journalText(statJournal()))};startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-statistic-${t.end}.txt")},703)}
     }
     private fun statisticalSettings(){
         val c=card(panel,"Setări statistice",uiGreen);uiText(c,"${statisticalAgents().size} agenți × 2 seturi. Pentru 10 pronosticuri selectează 5 agenți; 6 rămâne opțiunea implicită.",uiMuted,13f)
