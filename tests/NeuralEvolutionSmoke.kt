@@ -1,27 +1,44 @@
 package com.neuroprobability
 import java.time.LocalDate
 import kotlin.random.Random
+import kotlin.math.abs
+
 fun main(){
-    check(NeuralEvolution.offsets(listOf(4,12,21,30,37,46),setOf(5,12,19,31,39,48)).sorted()==listOf(-2,-2,-1,-1,0,2))
-    for(g in Game.values()){
-        val r=Random(81);val rows=List(80){i->Draw(LocalDate.of(2023,1,1).plusDays(i.toLong()),(1..g.size).shuffled(r).take(g.drawn).toSet(),(if(g==Game.LOTTO)0..9 else 1..12).shuffled(r).take(if(g==Game.LOTTO)1 else 2).toSet())}
-        val a=NeuralEvolution.runConfigured(g,rows,rows[50].date,30,5,2026,NeuralEvolution.modes[4]);check(a.rounds.size==30);check(a.agents.count{it.parents.isEmpty()}==10);check(a.rounds.all{it.sets.size==5&&it.sets.distinctBy{t->t.main to t.extra}.size==5});check(a.rounds.all{it.sets.all{t->t.main.size==g.drawn&&t.main.distinct().size==g.drawn}})
-        val modes=NeuralEvolution.modes
-        val full5=NeuralEvolution.runConfigured(g,rows,rows[50].date,30,5,2026,modes[3]);check(full5.agents==a.agents);check(full5.rounds.map{it.metrics}==a.rounds.map{it.metrics});check(full5.rounds.map{it.randomHits}==a.rounds.map{it.randomHits});check(full5.rounds.take(5).all{it.council.size==10})
-        for(mode in modes.take(3)){val x=NeuralEvolution.runConfigured(g,rows,rows[50].date,12,5,2026,mode);check(x.agents.size==10);if(!mode.communication)check(x.rounds.all{it.messages==0&&it.metrics.trials==0});if(!mode.correction)check(x.rounds.all{it.adopted==0&&it.metrics.correctionCompleted==0});check(x.rounds.map{it.randomHits}==a.rounds.take(12).map{it.randomHits})}
-        val comp=NeuralEvolution.compare(g,rows,rows[50].date,10,5,2026,2);check(comp.summary.contains("M7")&&comp.summary.contains("M6")&&comp.summary.contains("M5")&&comp.summary.contains("M1")&&comp.detail.contains("JURNAL CRONOLOGIC"));println(comp.summary)
-        val alternate=rows.dropLast(1)+rows.last().copy(numbers=(1..g.size).filter{it !in rows.last().numbers}.take(g.drawn).toSet());val b=NeuralEvolution.runConfigured(g,alternate,rows[50].date,30,5,2026,NeuralEvolution.modes[4]);check(a.rounds.map{it.sets}==b.rounds.map{it.sets});check(a.rounds.dropLast(1)==b.rounds.dropLast(1));check(a.rounds.sumOf{it.messages}>0);check(a.agents.any{it.parents.size==2});check(a.rounds.all{it.metrics.pathDiversity in 0.0..1.0&&it.metrics.setDiversity in 0.0..1.0&&it.metrics.populationRate in 0.0..1.0});check(a.rounds.all{it.metrics.allHits in 0..5*g.drawn&&it.metrics.accepted+it.metrics.rejected<=it.metrics.trials&&it.adopted<=it.metrics.correctionCompleted});check(a.rounds.take(5).all{it.metrics.accepted+it.metrics.rejected==0});check(a.rounds.sumOf{it.metrics.trials}>0);check(a.rounds.sumOf{it.metrics.accepted+it.metrics.rejected}>0);check(a.rounds.sumOf{it.metrics.accepted+it.metrics.rejected}<=a.rounds.sumOf{it.messages});println("Transfers ${a.rounds.sumOf{it.metrics.accepted}} accepted / ${a.rounds.sumOf{it.metrics.rejected}} rejected, ${a.rounds.sumOf{it.metrics.correctionCompleted}} correction trials completed");println("$g: 30 rounds, ${a.agents.size} total agents, ${a.rounds.last().population} active, hits ${a.rounds.sumOf{it.hits}} vs random ${a.rounds.sumOf{it.randomHits}}")
-        val new=NeuralEvolution.run(g,rows,rows[50].date,30,5);val changed=NeuralEvolution.run(g,alternate,rows[50].date,30,5)
-        check(new.rounds.map{it.sets}==changed.rounds.map{it.sets});check(new.rounds.dropLast(1)==changed.rounds.dropLast(1));check(new.checkpoint.contains("edge[1]="));check(new.rounds.sumOf{it.metrics.transferChanged}>0)
-        val buffer=java.io.ByteArrayOutputStream();java.io.ObjectOutputStream(buffer).use{it.writeObject(new)};val restored=java.io.ObjectInputStream(java.io.ByteArrayInputStream(buffer.toByteArray())).use{it.readObject() as NeuralEvolution.Report};check(restored==new)
-        println("M7 $g: transfers ${new.rounds.sumOf{it.metrics.accepted}}/${new.rounds.sumOf{it.metrics.rejected}}, changed ${new.rounds.sumOf{it.metrics.transferChanged}}, snapshot ${buffer.size()} bytes")
-        val wr=Random(87);val history=List(130){i->Draw(LocalDate.of(2023,1,1).plusDays(i.toLong()),(1..g.size).shuffled(wr).take(g.drawn).toSet(),(if(g==Game.LOTTO)0..9 else 1..12).shuffled(wr).take(if(g==Game.LOTTO)1 else 2).toSet())}
-        val windows=NeuralEvolution.windowModes;val ws=windows.map{NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,it)}
-        check(ws.map{it.contextStart}==listOf(history[50].date,history[50].date,history[0].date));check(ws[0].lastStats.contains("Referință: 50 extrageri"));check(ws[2].lastStats.contains("perechi și tripleți: 100 extrageri"));check(ws.map{it.rounds.map{r->r.randomHits}}.distinct().size==1)
-        val standard=NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,modes[5]);check(ws[1].rounds==standard.rounds&&ws[1].agents==standard.agents)
-        check(runCatching{NeuralEvolution.compare(g,history,history[50].date,10,5,2026,1,variants=windows)}.isFailure)
-        val wc=NeuralEvolution.compare(g,history,history[100].date,30,5,2026,1,variants=windows);println(wc.summary)
-        val validated=NeuralEvolution.runConfigured(g,history,history[100].date,30,5,2026,modes[7]);check(validated.rounds.take(19).all{it.metrics.accepted==0});check(validated.rounds.sumOf{it.metrics.transferChanged}>0)
-        val synthetic=NeuralEvolution.synthetic(g,50,5,2026);check(synthetic.daily.synthetic);check(synthetic.summary.contains("Pozitiv")&&synthetic.summary.contains("Negativ"));println(synthetic.summary)
-    }
+    val g=Game.LOTTO;val rng=Random(81)
+    // Unit-test fixtures only, not part of app/production analysis.
+    val rows=List(130){i->Draw(LocalDate.of(2023,1,1).plusDays(i.toLong()),(1..49).shuffled(rng).take(6).toSet(),setOf(rng.nextInt(10)))}
+    val start=rows[100].date;val modes=NeuralEvolution.lottoModes
+    val a=NeuralEvolution.run(g,rows,start,30,5,2026)
+    val changedExtras=rows.map{it.copy(extra=setOf((it.extra.single()+1)%10))}
+    val noExtras=rows.map{it.copy(extra=emptySet())}
+    val b=NeuralEvolution.run(g,changedExtras,start,30,5,2026)
+    val c=NeuralEvolution.run(g,noExtras,start,30,5,2026)
+    fun mainOnly(r:NeuralEvolution.Round)=r.copy(extraHits=0,randomExtra=0,extraEligibleSets=0,sets=r.sets.map{it.copy(extra=emptyList())})
+    check(a.rounds.map(::mainOnly)==b.rounds.map(::mainOnly)&&a.rounds.map(::mainOnly)==c.rounds.map(::mainOnly));check(a.agents==b.agents&&a.agents==c.agents);check(a.checkpoint.substringBefore("Superzahl · 1 agent fix")==b.checkpoint.substringBefore("Superzahl · 1 agent fix")&&a.checkpoint.substringBefore("Superzahl · 1 agent fix")==c.checkpoint.substringBefore("Superzahl · 1 agent fix"))
+    check(c.rounds.all{it.extraEligibleSets==0&&it.extraHits==0});check(a.rounds.sumOf{it.extraEligibleSets}==150);check(a.agents.all{it.extraDna.isEmpty()&&it.extraHits==0})
+    println("PASS isolation: changed or absent Superzahl leaves every main round and brain unchanged")
+    val changedMain=rows.map{it.copy(numbers=it.numbers.map{n->n%49+1}.toSet())};val d=NeuralEvolution.run(g,changedMain,start,30,5,2026)
+    check(a.extraAudit==d.extraAudit);check(a.rounds.map{it.sets.map{t->t.extra}}==d.rounds.map{it.sets.map{t->t.extra}})
+    println("PASS reverse isolation: changed main draws leave Superzahl results and state unchanged")
+    val last=rows.last();val altered=rows.dropLast(1)+last.copy(numbers=(1..49).filter{it !in last.numbers}.take(6).toSet(),extra=setOf((last.extra.single()+1)%10))
+    val e=NeuralEvolution.run(g,altered,start,30,5,2026)
+    check(a.rounds.map{it.sets}==e.rounds.map{it.sets});check(a.rounds.dropLast(1)==e.rounds.dropLast(1));check(a.lastStats==e.lastStats)
+    check(runCatching{NeuralEvolution.run(g,rows.reversed(),start,30,5)}.isFailure)
+    check(runCatching{NeuralEvolution.run(g,rows,rows[50].date,10,5)}.isFailure)
+    println("PASS chronological ordering, 100 warmup, current draw cannot change current choices or table")
+    for(x in a.rounds){check(x.histogram.sum()==5&&x.randomHistogram.sum()==5&&x.allHistogram.sum()==5);check(x.histogram.withIndex().sumOf{it.index*it.value}==x.hits);check(x.randomHistogram.withIndex().sumOf{it.index*it.value}==x.randomHits);check(x.council.size<=15&&x.nextCouncil.size<=15);check(abs(x.councilWeights.values.sum()-1)<1e-9);check(abs(x.nextCouncil.values.sum()-1)<1e-9);check(x.windowCounts.values.sum()==x.population);check(x.sets.map{it.main}.distinct().size==5);check(x.sets.all{it.main.size==6&&it.extra.size==1&&it.extra.single() in 0..9})}
+    check(a.agents.all{it.histogram.sum()==it.tickets&&it.histogram.withIndex().sumOf{v->v.index*v.value}==it.hits});check(a.agents.count{it.parents.isEmpty()}==10);check(a.rounds.take(14).all{it.metrics.accepted==0});check(a.lastStats.contains("Top 10 tripleți"));check(a.checkpoint.contains("Superzahl · 1 agent fix"));check(a.lastStats.contains("Tablou 100/100"))
+    println("PASS histogram/council/weights/windows; p3+ = ${NeuralEvolution.threePlusProbability()}; window adoptions ${a.agents.sumOf{it.windowAdoptions}}")
+    val part=NeuralEvolution.run(g,rows,start,12,5,2026);val continuation=NeuralEvolution.resumeLotto(rows,part,18)
+    check(part.rounds+continuation.rounds==a.rounds);check(continuation.agents==a.agents);check(continuation.extraAudit==a.extraAudit);check(continuation.lastStats==a.lastStats);check(continuation.checkpoint==a.checkpoint);check(continuation.cumulativeRounds==30)
+    check(runCatching{NeuralEvolution.resumeLotto(changedExtras,part,18)}.isFailure)
+    check(runCatching{NeuralEvolution.resumeLotto(rows,part,19)}.isFailure)
+    println("PASS checkpoint: 12 + 18 rounds exactly equal 30 uninterrupted rounds, changed historical data rejected")
+    val fixed=rows.mapIndexed{i,d->if(i<100)d.copy(numbers=setOf(1,2,3,4,5,6))else d};val top=NeuralEvolution.run(g,fixed,start,1,5,2026)
+    check(top.lastStats.contains("Top 10 perechi (apariții): 1-2 (50)"));check(top.lastStats.contains("Top 10 tripleți (apariții): 1-2-3 (100)"));println("PASS top counts for known test fixture")
+    val windows=NeuralEvolution.lottoWindows;val w=NeuralEvolution.compare(g,rows,start,15,5,2026,1,variants=windows);check(w.summary.contains("W1")&&w.summary.contains("100/100")&&w.summary.contains("Seturi 0–6"));println(w.summary)
+    val cmp=NeuralEvolution.compare(g,rows,start,15,5,2026,1,variants=modes);check(cmp.summary.contains("L5")&&cmp.summary.contains("Superzahl eligibile"));println(cmp.summary)
+    val buf=java.io.ByteArrayOutputStream();java.io.ObjectOutputStream(buf).use{it.writeObject(a)};val restored=java.io.ObjectInputStream(java.io.ByteArrayInputStream(buf.toByteArray())).use{it.readObject() as NeuralEvolution.Report};check(restored==a)
+    println("PASS report serialization")
+    val euro=Game.EURO;val er=Random(90);val eu=List(65){i->Draw(LocalDate.of(2023,1,1).plusDays(i.toLong()),(1..50).shuffled(er).take(5).toSet(),(1..12).shuffled(er).take(2).toSet())};val u=NeuralEvolution.run(euro,eu,eu[50].date,15,5);check(u.rounds.size==15&&u.rounds.all{it.sets.all{t->t.extra.size==2}});check(u.mode.startsWith("M9"));println("PASS separate Euro legacy mode")
 }
