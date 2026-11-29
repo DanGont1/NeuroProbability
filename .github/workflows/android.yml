@@ -22,7 +22,7 @@ jobs:
           fi
           kotlinc -version
           src=app/src/main/java/com/neuroprobability
-          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison,MapSets,AdaptivePopulation,NeuralEvolution}.kt tests/*.kt -d /tmp/neuro-tests.jar
+          kotlinc "$src"/{Engine,Data,Lab,Tools,Audit,Integrity,Research,Session,EvolutionSandbox,PortableState,GenerationRecovery,VaultFormat,NetworkComparison,MapSets,AdaptivePopulation,NeuralEvolution,StatisticalEdition}.kt tests/*.kt -d /tmp/neuro-tests.jar
           for file in tests/*.kt; do
             name=$(basename "$file" .kt)
             kotlin -classpath /tmp/neuro-tests.jar "com.neuroprobability.${name}Kt"
