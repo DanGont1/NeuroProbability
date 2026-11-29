@@ -21,7 +21,7 @@ class MainActivity:Activity(){
     private lateinit var screenScroll:ScrollView
     private lateinit var gamePicker:Spinner
     private lateinit var viewPicker:Spinner
-    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.5")
+    private val pageNames=listOf("Agenți / Hărți","Statistici","Arhivă / Adaugă manual","Actualizări","Antrenament","Seturi experimentale / Live","Evoluție","Backup ZIP","Audit / Diagnostic","Strategii / Integritate","Research / Stability","Memorie JSON","Generații / Recuperare","Acasă","Setări","Laborator avansat","Optimizare rețea","Neural Evolution 3.6")
     private fun go(page:Int,remember:Boolean=true){
         if(page !in pageNames.indices)return
         if(tab!=page&&remember){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0)}
@@ -59,7 +59,10 @@ class MainActivity:Activity(){
         }}.start()
     }
     private fun gameName(g:Game)=if(g==Game.EURO)"Eurojackpot 5/50" else "Lotto 6/49"
-    private fun selectGame(g:Game){gamePicker.setSelection(if(g==Game.EURO)0 else 1);home()}
+    private fun selectGame(g:Game){
+        if(neuralBusy||training||syncing||backupInProgress){Toast.makeText(this,"Oprește activitatea curentă înainte de schimbarea jocului.",Toast.LENGTH_SHORT).show();return}
+        if(engine.game!=g){remaining=0;pause();engine=load(g);prefs.edit().putString("ui-game",g.name).apply();loadExtra(g);loadArchive();loadLabs();historical=false;selected=0;selectedExtra=-1;gamePicker.setSelection(if(g==Game.EURO)0 else 1);render()};home()
+    }
     private fun signingFingerprint():String=try{
         @Suppress("DEPRECATION") val signatures=if(android.os.Build.VERSION.SDK_INT>=28)packageManager.getPackageInfo(packageName,android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners else packageManager.getPackageInfo(packageName,android.content.pm.PackageManager.GET_SIGNATURES).signatures
         signatures?.joinToString("\n"){sig->PortableState.digest(sig.toByteArray()).uppercase().chunked(2).joinToString(":")}?:"Indisponibil"
@@ -207,17 +210,18 @@ class MainActivity:Activity(){
     private fun start(n:Int){historical=false;handler.removeCallbacks(tick);remaining=n;running=true;handler.post(tick)}
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState)
         installCrashLog()
-        automaticLive=prefs.getBoolean("automaticLive",false);filterPatterns=prefs.getBoolean("filterPatterns",false);engine=load(if(prefs.getString("ui-game","EURO")=="LOTTO")Game.LOTTO else Game.EURO);loadExtra(engine.game);loadArchive();loadLabs();try{BackgroundSync.schedule(this);HistorySync.schedule(this)}catch(e:Exception){prefs.edit().putString("background-schedule-error",e.toString()).apply();Toast.makeText(this,"Sincronizare fundal indisponibilă",Toast.LENGTH_LONG).show()}
+        if(!prefs.getBoolean("lotto-focus-v36",false)){prefs.edit().putBoolean("lotto-focus-v36",true).putBoolean("automaticLive",false).putBoolean("auto-history-EURO",false).putBoolean("auto-history-LOTTO",false).apply()}
+        automaticLive=prefs.getBoolean("automaticLive",false);filterPatterns=prefs.getBoolean("filterPatterns",false);engine=load(Game.LOTTO);prefs.edit().putString("ui-game","LOTTO").apply();loadExtra(engine.game);loadArchive();loadLabs();try{BackgroundSync.schedule(this);HistorySync.schedule(this)}catch(e:Exception){prefs.edit().putString("background-schedule-error",e.toString()).apply();Toast.makeText(this,"Sincronizare fundal indisponibilă",Toast.LENGTH_LONG).show()}
         val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(10),dp(12),dp(16));setBackgroundColor(Color.rgb(12,18,26))}
         val shell=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(Color.rgb(12,18,26))};val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(4),dp(12),dp(4))};shell.addView(header);val scroll=ScrollView(this).apply{addView(root);isFillViewport=true};screenScroll=scroll;shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(shell);shell.setOnApplyWindowInsetsListener{v,i->if(android.os.Build.VERSION.SDK_INT>=30){val b=i.getInsets(android.view.WindowInsets.Type.systemBars());v.setPadding(b.left,b.top,b.right,b.bottom)};i}
         fun label(s:String)=TextView(this).apply{text=s;textSize=16f;setTextColor(Color.WHITE)}
         fun button(s:String,action:()->Unit){controls.addView(Button(this).apply{text=s;textSize=13f;setAllCaps(false);minHeight=dp(48);minimumHeight=dp(48);setPadding(8,8,8,8);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}})}
-        header.addView(label("NEUROPROBABILITY / 3.5").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
+        header.addView(label("NEUROPROBABILITY / 3.6").apply{textSize=16f;setTextColor(Color.rgb(131,220,200))})
         fun navRow(parent:LinearLayout,items:List<Pair<String,()->Unit>>){val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL};for((name,action) in items){row.addView(Button(this).apply{text=name;textSize=12f;setAllCaps(false);minHeight=dp(44);minimumHeight=dp(44);setPadding(dp(3),0,dp(3),0);backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(38,59,72));setOnClickListener{action()}},LinearLayout.LayoutParams(0,dp(48),1f))};parent.addView(row)}
         navRow(header,listOf("Înapoi" to {backPage()},"Acasă" to {home()},"Meniu" to {android.app.AlertDialog.Builder(this).setTitle("Navigare").setItems(pageNames.toTypedArray()){_,which->go(which)}.show()}))
         val bottom=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};shell.addView(bottom)
         navRow(bottom,listOf("Agenți" to {go(0)},"Sesiuni" to {go(5)},"Statistici" to {go(1)},"Setări" to {go(14)}))
-        val mode=Spinner(this);gamePicker=mode;mode.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Eurojackpot 5/50","Lotto 6/49"));mode.setSelection(if(engine.game==Game.EURO)0 else 1);header.addView(mode)
+        val mode=Spinner(this);gamePicker=mode;mode.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Eurojackpot 5/50","Lotto 6/49"));mode.setSelection(if(engine.game==Game.EURO)0 else 1);header.addView(mode);mode.visibility=View.GONE
         tabs=Spinner(this);tabs.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,pageNames);tabs.setSelection(tab);header.addView(tabs)
         panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(panel);main=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};root.addView(main)
         val views=Spinner(this);viewPicker=views;views.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Simulation · hartă","Historical · hartă","Live · hartă"));main.addView(views)
@@ -251,12 +255,12 @@ class MainActivity:Activity(){
         uiButton(main,"Arată / ascunde harta internă și detaliile"){mapDetailed=!mapDetailed;map.visibility=if(mapDetailed)View.VISIBLE else View.GONE;detail.visibility=if(mapDetailed)View.VISIBLE else View.GONE}
         controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};main.addView(controls)
         otherControls=Button(this).apply{setAllCaps(false);setOnClickListener{tabs.setSelection(if(viewMode==1)4 else 5)}};main.addView(otherControls)
-        for(n in listOf(1,100,1000))button("Simulează $n runde"){start(n)}
+        // V3.6: no simulated-draw training buttons in the map screen.
         button("Pauză"){pause()};button("Continuă"){if(remaining>0){running=true;handler.removeCallbacks(tick);handler.post(tick)}};button("Stop"){remaining=0;pause()}
 
         button("Resetare"){android.app.AlertDialog.Builder(this).setMessage("Ștergi memoria acestui mod?").setNegativeButton("Nu",null).setPositiveButton("Da"){_,_->remaining=0;pause();engine=Engine(engine.game);simExtra=ExtraPool(engine.game);simExtraDraw=emptySet();selectedExtra=-1;cursor=0;prefs.edit().remove("last-history-${engine.game}").apply();selected=0;save();render()}.show()}
         views.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){viewMode=pos;selected=0;selectedExtra=-1;render()}}
-        mode.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){val g=if(pos==0)Game.EURO else Game.LOTTO;if(engine.game!=g){if(training){mode.setSelection(if(engine.game==Game.EURO)0 else 1);Toast.makeText(this@MainActivity,"Termină sau oprește antrenamentul înainte de schimbarea jocului.",Toast.LENGTH_SHORT).show();return};remaining=0;pause();engine=load(g);prefs.edit().putString("ui-game",g.name).apply();loadExtra(g);loadArchive();loadLabs();prepareAutomatic(live,archive);historical=false;selected=0;render();showTab();sync()}}}
+
         tabs.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{override fun onNothingSelected(p:AdapterView<*>?){};override fun onItemSelected(p:AdapterView<*>?,v:View?,pos:Int,id:Long){if(tab!=pos){navigation.add(tab);if(navigation.size>40)navigation.removeAt(0);tab=pos;showTab();scroll.post{scroll.scrollTo(0,0)}}}}
         render();showTab()
     }
@@ -398,50 +402,66 @@ class MainActivity:Activity(){
     private var neuralStatus=""
     private var neuralDetails=false
     private fun neuralPage(){
-        val g=engine.game;val rows=archive.draws;val c=card(panel,"Neural Evolution 3.5 · ${gameName(g)}",uiBlue)
-        uiText(c,"Laborator independent · 10 fondatori · 50 extrageri active · 5 seturi per agent. Nu schimbă Historical sau Live.",uiMuted,13f)
+        val g=engine.game;val rows=archive.draws;val c=card(panel,"Neural Evolution 3.6 · ${gameName(g)}",uiBlue)
+        uiText(c,if(g==Game.LOTTO)"10 fondatori principali · 1 agent Superzahl independent · 5 seturi per agent · consiliu 3+ (max. 15). Doar arhiva cronologică reală." else "Eurojackpot · motorul V3.5 păstrat separat. Nu folosește regulile noi Lotto.",uiMuted,13f)
+        uiButton(c,if(g==Game.LOTTO)"Eurojackpot · secțiune separată" else "Înapoi la Lotto 6/49"){selectGame(if(g==Game.LOTTO)Game.EURO else Game.LOTTO)}
         if(neuralBusy){uiText(c,neuralStatus,uiAmber,14f,true);uiButton(c,"Oprește testul"){neuralCancel=true};return}
-        if(rows.size<51){uiText(c,"Actualizează arhiva: sunt necesare minimum 51 extrageri.",uiRed);return}
-        val defaultCount=minOf(50,rows.size-50)
+        val warmup=if(g==Game.LOTTO)100 else 50
+        if(rows.size<=warmup){uiText(c,"Actualizează arhiva: sunt necesare minimum ${warmup+1} extrageri.",uiRed);return}
+        val defaultCount=minOf(100,rows.size-warmup)
         fun input(title:String,value:String,numeric:Boolean):EditText{uiText(c,title,uiMuted,13f);return EditText(this).apply{setText(value);setTextColor(Color.WHITE);if(numeric)inputType=android.text.InputType.TYPE_CLASS_NUMBER;c.addView(this)}}
-        val from=input("Prima extragere de test (AAAA-LL-ZZ)",rows[rows.size-defaultCount].date.toString(),false)
+        val from=input("Prima extragere de test (AAAA-LL-ZZ)",rows[if(g==Game.LOTTO)warmup else rows.size-defaultCount].date.toString(),false)
         val count=input("Runde de test (1–500)",defaultCount.toString(),true)
         val sets=input("Seturi ale consiliului per rundă (1–50)","5",true)
         val seed=input("Sămânță reproductibilă", "2026",true)
-        uiText(c,"Cele 50 extrageri anterioare formează contextul inițial. Referința de frecvență folosește până la 100 de extrageri anterioare din arhiva locală. Rezultatul fiecărei runde este dezvăluit abia după alegere.",uiMuted,12f)
+        uiText(c,"Arhiva locală: ${rows.size} extrageri · ${rows.first().date} – ${rows.last().date}. Context inițial: până la 100 extrageri anterioare; alegerea se fixează înainte de rezultatul real. Data implicită Lotto: prima extragere după 100 de intrări de context.",uiMuted,12f)
         val repeats=input("Repetări comparație (1–5 seeds)","3",true)
-        uiText(c,"Consiliul principal se reevaluează după fiecare rezultat; selecția populației rămâne la 5 runde. M8 confirmă transferurile în 5+10 runde; M9 testează ponderi individuale. Rapoartele și ultima stare de audit sunt salvate local.",uiMuted,12f)
-        fun launchNeural(compare:Boolean,synthetic:Boolean=false,windows:Boolean=false){try{
-            require(!training&&!syncing&&!running&&!neuralBusy){"Oprește activitatea V3.0 înainte de test"};val d=java.time.LocalDate.parse(from.text.toString());val n=count.text.toString().toInt();val k=sets.text.toString().toInt();val sd=seed.text.toString().toInt();val reps=if(compare)repeats.text.toString().toInt() else 1;require(n in 1..500&&k in 1..50&&reps in 1..5&&sd<=Int.MAX_VALUE-reps)
+        uiText(c,if(g==Game.LOTTO)"L1–L5: calibrare, ipoteze 5+10, consiliu 3+, ponderi și memorie individuală. Consiliul se reevaluează după fiecare rundă. Rapoartele includ histograma 0–6 și ponderile." else "Motorul Eurojackpot precedent este păstrat pentru revenire.",uiMuted,12f)
+        val trainingFile=java.io.File(filesDir,"neural-v36-training-LOTTO.bin")
+        fun launchNeural(compare:Boolean,windows:Boolean=false,resume:Boolean=false){try{
+            require(!training&&!syncing&&!running&&!neuralBusy){"Oprește activitatea V3.0 înainte de test"};val d=if(resume)rows[warmup].date else java.time.LocalDate.parse(from.text.toString());val n=count.text.toString().toInt();val k=if(resume)5 else sets.text.toString().toInt();val sd=if(resume)2026 else seed.text.toString().toInt();val reps=if(compare)repeats.text.toString().toInt() else 1;require(n in 1..500&&k in 1..50&&reps in 1..5&&sd<=Int.MAX_VALUE-reps)
             neuralBusy=true;neuralCancel=false;neuralStatus="Pornire…";showTab()
             Thread{val result=runCatching{
                 val stop={neuralCancel||isFinishing||isDestroyed}
                 val update:(Int,Int)->Unit={done,total->if(done==1||done%5==0||done==total)runOnUiThread{neuralStatus="Runde motor $done / $total";if(tab==17&&!isFinishing&&!isDestroyed)showTab()}}
-                val experiment=if(synthetic)NeuralEvolution.synthetic(g,n.coerceAtMost(100),k,sd,stop,update) else if(windows)NeuralEvolution.compare(g,rows,d,n,k,sd,reps,stop,update,NeuralEvolution.windowModes) else if(compare)NeuralEvolution.compare(g,rows,d,n,k,sd,reps,stop,update) else {
-                    val r=NeuralEvolution.run(g,rows,d,n,k,sd,stop,update);val summary="Neural Evolution 3.5 · $g · ${r.rounds.first().date} – ${r.rounds.last().date}\nContext ${r.contextStart} – ${r.contextEnd} · seed $sd · $k seturi · ${r.mode}\nExacte ${r.rounds.sumOf{it.hits}}/${n*k*g.drawn} · aleatoriu ${r.rounds.sumOf{it.randomHits}} · extra ${r.rounds.sumOf{it.extraHits}}/${r.rounds.sumOf{it.randomExtra}} · distanță ${r.rounds.map{it.distance}.average()} · agenți ${r.rounds.last().population}"
-                    NeuralEvolution.Comparison(summary,summary+"\n\n"+r.rounds.joinToString("\n"){x->"${x.date} | consiliu ${x.council.joinToString()} | exacte ${x.hits} | populație ${x.metrics.allHits} | aleatoriu ${x.randomHits} | extra ${x.extraHits}/${x.randomExtra} | distanță ${x.distance}/${x.randomDistance} | agenți ${x.population} | nașteri ${x.born.joinToString()} | retrageri ${x.retired.joinToString()} | corecții ${x.adopted} | transferuri ${x.metrics.accepted}/${x.metrics.rejected}"}+"\n\nSTARE AGENȚI · audit\n"+r.checkpoint,r)
+                val experiment=if(windows)NeuralEvolution.compare(g,rows,d,n,k,sd,reps,stop,update,if(g==Game.LOTTO)NeuralEvolution.lottoWindows else NeuralEvolution.windowModes) else if(compare)NeuralEvolution.compare(g,rows,d,n,k,sd,reps,stop,update,if(g==Game.LOTTO)NeuralEvolution.lottoModes else NeuralEvolution.modes) else {
+                    val r=if(resume){require(g==Game.LOTTO&&trainingFile.length() in 1L..64L*1024*1024){"Stare Lotto indisponibilă sau prea mare"};val previous=java.io.ObjectInputStream(AtomicFile(trainingFile).openRead()).use{it.readObject() as NeuralEvolution.Report};NeuralEvolution.resumeLotto(rows,previous,n,stop,update)}else NeuralEvolution.run(g,rows,d,n,k,sd,stop,update);val hist=(0..g.drawn).map{h->r.rounds.sumOf{it.histogram[h]}};val rh=(0..g.drawn).map{h->r.rounds.sumOf{it.randomHistogram[h]}};val summary="Neural Evolution 3.6 · $g · ${r.rounds.first().date} – ${r.rounds.last().date}\nContext ${r.contextStart} – ${r.contextEnd} · ${if(resume)"seed păstrat" else "seed $sd"} · ${r.limit} seturi · ${r.mode}\nRunde cumulate ${r.cumulativeRounds} (raportul: lotul curent)\nExacte ${r.rounds.sumOf{it.hits}}/${n*r.limit*g.drawn} · aleatoriu ${r.rounds.sumOf{it.randomHits}} · extra ${r.rounds.sumOf{it.extraHits}}/${r.rounds.sumOf{it.randomExtra}} · distanță ${r.rounds.map{it.distance}.average()} · agenți ${r.rounds.last().population}\nSeturi 0–${g.drawn}: $hist · control $rh\n${r.extraAudit}"
+                    NeuralEvolution.Comparison(summary,summary+"\n\n"+r.rounds.joinToString("\n"){x->"${x.date} | consiliu ${x.council.joinToString()} | exacte ${x.hits} | populație ${x.metrics.allHits} | aleatoriu ${x.randomHits} | extra ${x.extraHits}/${x.randomExtra} | distanță ${x.distance}/${x.randomDistance} | agenți ${x.population} | nașteri ${x.born.joinToString()} | retrageri ${x.retired.joinToString()} | corecții ${x.adopted} | transferuri ${x.metrics.accepted}/${x.metrics.rejected} | hist ${x.histogram} | hist control ${x.randomHistogram} | ponderi ${x.councilWeights} | următorul consiliu ${x.nextCouncil} | ferestre ${x.windowCounts}"}+"\n\nTABLOURI ÎNAINTE DE ULTIMA EXTRAGERE\n"+r.lastStats+"\n\nSTARE AGENȚI · audit\n"+r.checkpoint,r)
                 }
-                check(!stop()){ "Test întrerupt" };val folder=java.io.File(filesDir,"neural-reports");check(folder.isDirectory||folder.mkdirs()){ "Director rapoarte indisponibil" };val name="${g}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.txt";val file=AtomicFile(java.io.File(folder,name));val out=file.startWrite();try{out.write(experiment.detail.toByteArray(Charsets.UTF_8));file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e};val snap=AtomicFile(java.io.File(filesDir,"neural-v35-$g.bin"));val stream=snap.startWrite();try{val obj=java.io.ObjectOutputStream(stream);obj.writeObject(experiment.daily);obj.flush();snap.finishWrite(stream)}catch(e:Exception){snap.failWrite(stream);throw e};experiment
+                check(!stop()){ "Test întrerupt" };val folder=java.io.File(filesDir,"neural-reports");check(folder.isDirectory||folder.mkdirs()){ "Director rapoarte indisponibil" };val name="${g}-${System.currentTimeMillis()}-${java.util.UUID.randomUUID()}.txt";val file=AtomicFile(java.io.File(folder,name));val out=file.startWrite();try{out.write(experiment.detail.toByteArray(Charsets.UTF_8));file.finishWrite(out)}catch(e:Exception){file.failWrite(out);throw e};fun writeReport(target:java.io.File){val snap=AtomicFile(target);val stream=snap.startWrite();try{val obj=java.io.ObjectOutputStream(stream);obj.writeObject(experiment.daily);obj.flush();snap.finishWrite(stream)}catch(e:Exception){snap.failWrite(stream);throw e}}
+                if(g==Game.LOTTO&&!compare&&experiment.daily.resumeState.isNotEmpty()){writeReport(trainingFile);prefs.edit().putString("neural-v36-training-date",experiment.daily.rounds.last().date.toString()).putInt("neural-v36-training-rounds",experiment.daily.cumulativeRounds).apply()}
+                writeReport(java.io.File(filesDir,"neural-v36-$g.bin"));experiment
             };runOnUiThread{neuralBusy=false;result.onSuccess{neuralReports[g]=it.daily;neuralStatus="Test complet · raport salvat local"}.onFailure{neuralStatus=it.message?:"Test eșuat"};if(!isFinishing&&!isDestroyed&&tab==17)showTab()}}.start()
         }catch(e:Exception){Toast.makeText(this,e.message?:"Parametri incorecți",Toast.LENGTH_LONG).show()}}
-        uiButton(c,"START · Test cronologic / consiliu fiecare rundă"){launchNeural(false)}
-        uiButton(c,"Compară M1–M9 · ipoteze și reproducere"){launchNeural(true)}
-        uiText(c,"Ferestre comparabile: M6 50/50, 50/100, 100/100. Minimum 100 extrageri înainte de prima rundă de test. Numărul rundelor este independent.",uiMuted,12f)
+        uiButton(c,if(g==Game.LOTTO)"START · antrenament nou L5 / date reale" else "START · test cronologic Euro V3.5"){
+            if(g==Game.LOTTO&&trainingFile.isFile)android.app.AlertDialog.Builder(this).setTitle("Antrenament nou?").setMessage("Pornește 10 fondatori noi și, la finalizarea cu succes, înlocuiește starea de continuare. Rapoartele anterioare rămân.").setNegativeButton("Anulează",null).setPositiveButton("Pornește"){_,_->launchNeural(false)}.show() else launchNeural(false)
+        }
+        if(g==Game.LOTTO&&trainingFile.isFile){val lastDate=prefs.getString("neural-v36-training-date",null);val left=lastDate?.let{date->rows.count{it.date.toString()>date}};uiText(c,"Stare continuabilă: ${lastDate?:"dată salvată"} · ${prefs.getInt("neural-v36-training-rounds",0)} runde cumulate · ${left?:"?"} extrageri ulterioare disponibile. Continuarea folosește doar câmpul Runde, păstrând seed-ul și seturile.",uiGreen,13f)
+            uiButton(c,"CONTINUĂ · aceeași populație / următoarele extrageri"){launchNeural(false,resume=true)}}
+        uiButton(c,if(g==Game.LOTTO)"Compară L1–L5 · motor Lotto" else "Compară M1–M9 · motor Euro precedent"){launchNeural(true)}
+        uiText(c,"Ferestre comparabile: 50/50, 50/100, 100/100 (același motor). Minimum 100 extrageri înainte de prima rundă de test. Numărul rundelor este independent.",uiMuted,12f)
         uiButton(c,"Compară ferestrele 50/50 · 50/100 · 100/100"){launchNeural(true,windows=true)}
-        uiText(c,"Control sintetic: grup de numere favorizat artificial vs date uniforme. Maximum 100 runde; nu folosește arhiva și nu reprezintă pronosticuri reale.",uiMuted,12f)
-        uiButton(c,"Testează învățarea · control sintetic"){launchNeural(false,true)}
         val saved=java.io.File(filesDir,"neural-reports").listFiles()?.filter{it.isFile&&it.name.startsWith("$g-")&&it.name.endsWith(".txt")}?.sortedByDescending{it.lastModified()}?:emptyList()
         if(saved.isNotEmpty()){
             val box=card(panel,"Rapoarte salvate · ${saved.size}",uiGreen)
             val newest=saved.first();uiText(box,runCatching{newest.readText().substringBefore("\nJURNAL CRONOLOGIC\n").substringBefore("\n\n")}.getOrElse{"Raport indisponibil"},Color.WHITE,13f)
             uiButton(box,"Alege și exportă un raport"){android.app.AlertDialog.Builder(this).setTitle("Rapoarte ${gameName(g)}").setItems(saved.map{dateTime(it.lastModified())+" · "+runCatching{it.bufferedReader().use{r->r.readLine()}}.getOrDefault(it.name)}.toTypedArray()){_,which->try{exportCsv=saved[which].readText();startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply{type="text/plain";addCategory(android.content.Intent.CATEGORY_OPENABLE);putExtra(android.content.Intent.EXTRA_TITLE,"NeuroProbability-"+saved[which].name)},703)}catch(e:Exception){Toast.makeText(this,e.message?:"Export eșuat",Toast.LENGTH_LONG).show()}}.show()}
-            uiText(box,"Raportul text rămâne după închidere; exportă-l pentru a-l păstra și după dezinstalare. Graficul detaliat de mai jos: prima inițializare a ultimei configurații, controlul sintetic pozitiv sau ultimul test simplu.",uiMuted,12f)
+            uiText(box,"Raportul text rămâne după închidere; exportă-l pentru a-l păstra și după dezinstalare. Graficul detaliat: prima inițializare a ultimei configurații sau ultimul test simplu.",uiMuted,12f)
         }
         if(neuralStatus.isNotEmpty())uiText(c,neuralStatus,uiAmber,13f)
-        val report=neuralReports[g]?:runCatching{val f=java.io.File(filesDir,"neural-v35-$g.bin");if(!f.isFile||f.length()>64L*1024*1024)null else java.io.ObjectInputStream(AtomicFile(f).openRead()).use{(it.readObject() as NeuralEvolution.Report).also{r->require(r.game==g&&r.rounds.isNotEmpty());neuralReports[g]=r}}}.getOrNull()?:return;val rr=report.rounds;val last=rr.last();val total=rr.size*report.limit*g.drawn
+        val report=neuralReports[g]?:runCatching{val f=java.io.File(filesDir,"neural-v36-$g.bin");if(!f.isFile||f.length()>64L*1024*1024)null else java.io.ObjectInputStream(AtomicFile(f).openRead()).use{(it.readObject() as NeuralEvolution.Report).also{r->require(r.game==g&&r.rounds.isNotEmpty());neuralReports[g]=r}}}.getOrNull()?:return;val rr=report.rounds;val last=rr.last();val total=rr.size*report.limit*g.drawn
         val result=card(panel,if(report.synthetic)"Control sintetic pozitiv · NU extrageri reale" else "Rezultat · ${rr.first().date} – ${last.date}",uiGreen)
-        uiText(result,report.mode,uiMuted,13f,true)
+        uiText(result,"${report.mode} · ${report.cumulativeRounds} runde cumulate (graficul: lotul curent)",uiMuted,13f,true)
         uiText(result,"Context: ${report.contextStart} – ${report.contextEnd}\nAgenți activi: ${last.population} · născuți ${rr.sumOf{it.born.size}} · retrași ${rr.sumOf{it.retired.size}}\nComunicări ${rr.sumOf{it.messages}} · corecții adoptate ${rr.sumOf{it.adopted}}\nReușite principale ${rr.sumOf{it.hits}}/$total vs aleatoriu ${rr.sumOf{it.randomHits}}/$total\nExtra (reguli eligibile): ${rr.sumOf{it.extraHits}} vs ${rr.sumOf{it.randomExtra}}\nDistanță medie: ${"%.2f".format(rr.map{it.distance}.average())} vs aleatoriu ${"%.2f".format(rr.map{it.randomDistance}.average())}",Color.WHITE,14f)
+        if(g==Game.LOTTO){val h=(0..6).map{n->rr.sumOf{it.histogram[n]}};val rh=(0..6).map{n->rr.sumOf{it.randomHistogram[n]}}
+            val histBox=card(panel,"Seturi cu 0–6 reușite · consiliu / control",uiGreen)
+            uiText(histBox,(0..6).joinToString("\n"){n->"$n corecte: ${h[n]} / ${rh[n]}"}+"\n3+: ${h.drop(3).sum()} / ${rh.drop(3).sum()} · total seturi ${h.sum()}\nReferință teoretică 3+: ${"%.2f".format(100*NeuralEvolution.threePlusProbability())}%",Color.WHITE,14f)
+            val councilBox=card(panel,"Consiliu pentru următoarea rundă",uiBlue)
+            uiText(councilBox,last.nextCouncil.entries.sortedByDescending{it.value}.joinToString("\n"){(id,w)->"A$id · ${"%.2f".format(w*100)}%"}+"\nFerestre: ${last.windowCounts}",Color.WHITE,13f)
+            uiText(councilBox,"Pondere relativă a scorului; nu este probabilitate de câștig. În lipsa maturității, consiliul este provizoriu.",uiMuted,12f)
+            val extraBox=card(panel,"Superzahl · agent separat",uiAmber);uiText(extraBox,report.extraAudit,Color.WHITE,13f)
+            uiButton(councilBox,"Tablouri statistice / frecvențe și topuri"){android.app.AlertDialog.Builder(this).setTitle("Statistici înainte de ultima extragere").setMessage(report.lastStats).setPositiveButton("Închide",null).show()}
+        }
         val graph=object:View(this){val paint=Paint(Paint.ANTI_ALIAS_FLAG);override fun onDraw(canvas:Canvas){super.onDraw(canvas);val peak=maxOf(10,rr.maxOf{it.population});paint.color=uiMuted;paint.textSize=dp(12).toFloat();canvas.drawText("Populație · max $peak",dp(5).toFloat(),dp(16).toFloat(),paint);paint.color=uiGreen;paint.strokeWidth=dp(2).toFloat();for(i in 1 until rr.size){val x1=(i-1)*width.toFloat()/maxOf(1,rr.size-1);val x2=i*width.toFloat()/maxOf(1,rr.size-1);val y1=height-8-(height-dp(25))*rr[i-1].population.toFloat()/peak;val y2=height-8-(height-dp(25))*rr[i].population.toFloat()/peak;canvas.drawLine(x1,y1,x2,y2,paint)}}};result.addView(graph,LinearLayout.LayoutParams(-1,dp(130)))
         val blocks=rr.chunked(5)
         val diagnostic=card(panel,"Validare · intervale de 5 runde",uiBlue)
@@ -462,15 +482,15 @@ class MainActivity:Activity(){
         uiText(diagnostic,"Diversitate: verde = muchii ale primului traseu; albastru = numere ale primului set. 100% = fără suprapunere, 0% = identice.",uiMuted,12f)
         plot("Diversitatea populației (%)",listOf(uiGreen to blocks.map{b->100*b.map{it.metrics.pathDiversity}.average()},uiBlue to blocks.map{b->100*b.map{it.metrics.setDiversity}.average()}),100.0,"%")
         uiText(diagnostic,"Propuneri de comunicare: ${rr.sumOf{it.messages}} · acceptate ${rr.sumOf{it.metrics.accepted}} · respinse ${rr.sumOf{it.metrics.rejected}} · seturi efectiv schimbate ${rr.sumOf{it.metrics.transferChanged}}. Variantele neterminate nu sunt acceptate automat.",Color.WHITE,13f)
-        uiText(diagnostic,"Corecții ADN: ${rr.sumOf{it.metrics.correctionCompleted}} teste încheiate, ${rr.sumOf{it.adopted}} acceptate (principal sau extra). Δ exact principal al variantelor: ${rr.sumOf{it.metrics.shadowHits}}. Δ pozitiv = variantă mai bună.",Color.WHITE,13f)
+        uiText(diagnostic,"Corecții ADN: ${rr.sumOf{it.metrics.correctionCompleted}} teste încheiate, ${rr.sumOf{it.adopted}} acceptate (principal la Lotto). Δ exact principal al variantelor: ${rr.sumOf{it.metrics.shadowHits}}. Δ pozitiv = variantă mai bună.",Color.WHITE,13f)
         blocks.forEachIndexed{i,b->uiText(diagnostic,"Runde ${i*5+1}–${i*5+b.size} · consiliu ${"%.1f".format(rate(b){it.hits})}% · populație ${"%.1f".format(rate(b){it.metrics.allHits})}% · individual ${"%.1f".format(100*b.map{it.metrics.populationRate}.average())}% · aleatoriu ${"%.1f".format(rate(b){it.randomHits})}%\nDistanță ${"%.2f".format(b.map{it.distance}.average())} / aleatoriu ${"%.2f".format(b.map{it.randomDistance}.average())} · Δ corecții exact ${b.sumOf{it.metrics.shadowHits}} · Δ distanță ${"%.2f".format(b.map{it.metrics.shadowDistance}.average())}\nTransferuri +${b.sumOf{it.metrics.accepted}} / −${b.sumOf{it.metrics.rejected}} · Δ exact ${b.sumOf{it.metrics.transferHits}} · Δ distanță ${"%.2f".format(b.map{it.metrics.transferDistance}.average())}",uiMuted,12f)}
         val lastCard=card(panel,if(report.synthetic)"Ultima rundă sintetică · ${last.date}" else "Ultima rundă istorică · ${last.date}",uiBlue);uiText(lastCard,"Consiliu folosit: ${last.council.joinToString{ "A$it" }} · cel mai bun set ${last.best}/${g.drawn} · Δ primul set ${last.offsets.joinToString()}",uiMuted,13f)
         last.sets.forEachIndexed{i,t->uiText(lastCard,"${i+1}. ${t.main.joinToString(" · ")} | Extra ${t.extra.joinToString(" · ")}",Color.WHITE,14f)}
         val agents=card(panel,"Agenți · identitate permanentă",uiBlue)
-        report.agents.filter{!it.retired}.sortedByDescending{it.credit}.take(20).forEach{a->uiText(agents,"A${a.id} · ${a.age} runde · ${a.credit.toInt()} NC · ${a.hits}/${a.tickets*g.drawn}\nADN ${a.dna.joinToString()} | Extra ${a.extraDna.joinToString()}\nPărinți ${a.parents.joinToString().ifEmpty{"fondator"}} · mesaje ${a.messages} · adoptări ${a.adopted}\nTraseu ${a.path.joinToString(" → ")}",Color.WHITE,13f)}
+        report.agents.filter{!it.retired}.sortedByDescending{if(g==Game.LOTTO)it.councilScore else it.credit}.take(30).forEach{a->uiText(agents,"A${a.id} · ${a.age} runde · ${a.credit.toInt()} NC · ${a.hits}/${a.tickets*g.drawn}\nADN ${a.dna.joinToString()}${if(g==Game.LOTTO)" | 3+: ${a.histogram.drop(3).sum()}/${a.tickets} | memorie ${a.window} (adoptări ${a.windowAdoptions})" else " | Extra ${a.extraDna.joinToString()}"}\nPărinți ${a.parents.joinToString().ifEmpty{"fondator"}} · mesaje ${a.messages} · adoptări ${a.adopted}\nTraseu ${a.path.joinToString(" → ")}",Color.WHITE,13f)}
         uiButton(agents,if(neuralDetails)"Ascunde jurnalul" else "Arată jurnalul complet"){neuralDetails=!neuralDetails;showTab()}
         if(neuralDetails){val log=card(panel,"Jurnal cronologic",uiBlue);rr.asReversed().forEach{r->uiText(log,"${r.date} · ${r.population} agenți · +${r.born.joinToString()} −${r.retired.joinToString()} · ${r.hits} vs ${r.randomHits} · mesaje ${r.messages} · adoptări ${r.adopted}",uiMuted,12f)};uiText(log,report.lastStats,uiMuted,12f)}
-        uiText(panel,"Raportul, graficul și ultima stare de audit sunt salvate local. Starea include ADN, ponderi, conexiuni și teste în curs. Nu permite încă reluarea antrenamentului și nu produce sesiuni Live.",uiAmber,12f)
+        uiText(panel,"Rapoartele și graficele sunt salvate local. START/CONTINUĂ Lotto salvează separat populația, ADN, ponderile, consiliul, generatorii și testele în curs. Comparațiile nu suprascriu această stare. Fără integrare Live sau copie externă a checkpoint-ului.",uiAmber,12f)
     }
     private fun showTab(){if(!::panel.isInitialized)return;panel.removeAllViews();main.visibility=if(tab==0)View.VISIBLE else View.GONE
         fun text(s:String){val color=when{ s.startsWith("SECURITATE")||s.startsWith("AUDIT")||s.startsWith("INTEGRITATE")||s.startsWith("STRATEGII")->uiBlue;s.startsWith("Eroare")||s.startsWith("Offline")->uiRed;s.startsWith("Antrenament complet")||s.startsWith("Sesiune salvată")->uiGreen;else->Color.WHITE};uiText(panel,s,color,14f)}
@@ -478,8 +498,9 @@ class MainActivity:Activity(){
         when(tab){17->{neuralPage()};16->{showNetworkReport()};13->{
             uiText(panel,"Centru de comandă",Color.WHITE,21f,true)
             uiText(panel,"Alege jocul și urmărește starea memoriei.",uiMuted,13f)
-            b("START · Neural Evolution 3.5 · test cronologic"){go(17)}
-            for(g in listOf(Game.EURO,Game.LOTTO)){
+            b(if(engine.game==Game.LOTTO)"START · Lotto 6/49 · Neural Evolution 3.6" else "Eurojackpot · motor arhivat V3.5"){go(17)}
+            b(if(engine.game==Game.LOTTO)"Eurojackpot · separat / pentru mai târziu" else "Înapoi la Lotto 6/49"){selectGame(if(engine.game==Game.LOTTO)Game.EURO else Game.LOTTO)}
+            for(g in listOf(engine.game)){
                 val a=if(g==engine.game)archive else runCatching{readArchive(g)}.getOrElse{Archive(g)}
                 val h=if(g==engine.game)lab else readLab(g,"history")
                 val l=if(g==engine.game)live else readLab(g,"live")
@@ -495,12 +516,12 @@ class MainActivity:Activity(){
                 if(g!=engine.game)uiButton(c,"Selectează ${gameName(g)}"){selectGame(g)} else {uiButton(c,"Antrenament V3.0 (motor vechi)"){go(4)};uiButton(c,"Sesiuni Live V3.0"){go(5)}}
             }
             b("Actualizează ambele baze"){sync()}
-            b("Antrenament istoric · jocul selectat"){go(4)}
-            b("Pregătește sesiunea experimentală · jocul selectat"){go(5)}
+            b("Antrenament istoric V3.0 · motor vechi"){go(4)}
+            b("Sesiuni experimentale V3.0 · motor vechi"){go(5)}
             b("Optimizare rețea · populație reală"){go(16)}
             b("Arhivă / Introdu rezultat manual"){go(2)}
             b("Memorie JSON / salvare externă"){go(11)};vaultPanel(panel)
-            b("Laborator avansat · V3.0"){go(15)}
+            // V3.6: old synthetic laboratory is not a primary navigation action.
         };14->{
             text("SETĂRI · ${gameName(engine.game)}");vaultPanel(panel)
             text("Automatizarea Live și filtrul sunt comune ambelor jocuri. Evoluția și antrenamentul în fundal sunt individuale.")
