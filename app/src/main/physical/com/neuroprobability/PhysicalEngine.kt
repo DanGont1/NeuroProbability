@@ -57,12 +57,12 @@ data class BallProfile(val id:Int,val mass:Double=.025,val radius:Double=.027,va
     val resonance get()=sqrt(elasticPa/density)/(2*PI*radius) // aproximare modală, nu măsurătoare
 }
 enum class Scenario { IDENTICAL, MASS, DIAMETER, ELASTICITY, FRICTION, COMBINED }
-data class PhysicalConfig(val rpm:Double=30.0,val mixingSeconds:Double=3.0,val maxSeconds:Double=24.0,val dt:Double=.0025,val gateRadius:Double=.095,val pauseSeconds:Double=.6) {
-    init { require(rpm in 10.0..60.0 && mixingSeconds in 1.0..10.0 && maxSeconds in 10.0..60.0 && maxSeconds>mixingSeconds+6*pauseSeconds && dt in .0025.. .005 && gateRadius in .055.. .13 && pauseSeconds in .2..1.0) }
+data class PhysicalConfig(val rpm:Double=30.0,val mixingSeconds:Double=3.0,val maxSeconds:Double=24.0,val dt:Double=.00125,val gateRadius:Double=.085,val pauseSeconds:Double=.6) {
+    init { require(rpm in 10.0..60.0 && mixingSeconds in 1.0..10.0 && maxSeconds in 10.0..60.0 && maxSeconds>mixingSeconds+6*pauseSeconds && dt in .000625.. .0025 && gateRadius in .040.. .095 && pauseSeconds in .2..1.0) }
 }
 data class Impact(val time:Double,val a:Int,val b:Int,val energy:Double,val impulse:Double,val frequency:Double,val damping:Double)
 data class BallMetrics(val id:Int,val collisions:Int,val energy:Double,val maxSpeed:Double)
-data class SimResult(val scenario:Scenario,val seed:Long,val order:List<Int>,val captureTimes:List<Double>,val elapsed:Double,val collisions:Long,val impacts:List<Impact>,val metrics:List<BallMetrics>,val profiles:List<BallProfile>,val config:PhysicalConfig,val maxPenetration:Double) { val completed get()=order.size==6 }
+data class SimResult(val scenario:Scenario,val seed:Long,val order:List<Int>,val captureTimes:List<Double>,val elapsed:Double,val collisions:Long,val impacts:List<Impact>,val metrics:List<BallMetrics>,val profiles:List<BallProfile>,val config:PhysicalConfig,val maxPenetration:Double,val residualPenetration:Double=0.0,val residualViolations:Int=0) { val completed get()=order.size==6 }
 object PhysicalEngine {
     const val CHAMBER_RADIUS=.390
     fun profiles(scenario:Scenario, profileSeed:Long=2023):List<BallProfile> {
@@ -81,12 +81,12 @@ object PhysicalEngine {
         for(x in -3..3)for(y in -3..3)for(z in -3..3){val p=V(x*.065,y*.065,z*.065);if(p.norm()<.29)locations.add(p)}
         java.util.Collections.shuffle(locations,random)
         val bs=Array(49){i->Body(specs[i],locations[i],V(random.nextDouble()-.5,random.nextDouble()-.5,random.nextDouble()-.5)*.4)}
-        val order=mutableListOf<Int>();val captureTimes=mutableListOf<Double>();val events=mutableListOf<Impact>(); var collisions=0L;var maxPen=0.0;var elapsed=0.0
-        val omega=config.rpm*2*PI/60;val axis=V(omega,0.0,0.0); val gate=V(0.0,-.335,.09)
+        val order=mutableListOf<Int>();val captureTimes=mutableListOf<Double>();val events=mutableListOf<Impact>(); var collisions=0L;var maxPen=0.0;var residual=0.0;var violations=0;var elapsed=0.0
+        val omega=config.rpm*2*PI/60;val axis=V(omega,0.0,0.0); val gateY=-.285; val gateZ=.0
         fun impact(t:Double,a:Body,b:Body?,j:Double,energy:Double,surface:Int=0){
             if(j<=0)return; collisions++; a.hits++;a.energy+=energy*(if(b==null)1.0 else .5);if(b!=null){b.hits++;b.energy+=energy*.5}
             // Store only first eight seconds, bounded count; total collision metrics remain complete.
-            if(recordAudio && t<8.0 && events.size<100000 && energy>2e-5){events.add(Impact(t,a.spec.id,b?.spec?.id?:surface,energy,j,a.spec.resonance,a.spec.damping));if(b!=null && events.size<100000)events.add(Impact(t,b.spec.id,a.spec.id,energy,j,b.spec.resonance,b.spec.damping))}
+            if(recordAudio && t<8.0 && events.size<100000 && energy>2e-5){events.add(Impact(t,a.spec.id,b?.spec?.id?:surface,energy*(if(b==null)1.0 else .5),j,a.spec.resonance,a.spec.damping));if(b!=null && events.size<100000)events.add(Impact(t,b.spec.id,a.spec.id,energy*.5,j,b.spec.resonance,b.spec.damping))}
         }
         fun surface(t:Double,b:Body,n:V,velocity:V,surfaceId:Int) {
             val contact=n*(-b.spec.radius);val rel=b.v+b.spin.cross(contact)-velocity;val vn=rel.dot(n);if(vn>=0)return
@@ -100,12 +100,17 @@ object PhysicalEngine {
             elapsed=step*config.dt
             // Hypothetical rotating lifters. Exact geometry of the actual machine is not available.
             val lifters=Array(4){k->val theta=omega*elapsed+k*PI/2;V(if(k%2==0) -.10 else .10,.307*cos(theta),.307*sin(theta))}
-            for(b in bs){if(!b.active)continue;b.v=(b.v+V(0.0,-9.81*config.dt,0.0))*.9995;b.spin=b.spin*.999;b.p=b.p+b.v*config.dt
+            var crossing:Body?=null;var fraction=2.0
+            for(b in bs){if(!b.active)continue;val old=b.p;b.v=(b.v+V(0.0,-9.81*config.dt,0.0))*exp(-.2*config.dt);b.spin=b.spin*exp(-.4*config.dt);b.p=b.p+b.v*config.dt
+                if(old.y>gateY && b.p.y<=gateY && b.v.y<0){val f=(old.y-gateY)/(old.y-b.p.y);val at=old+(b.p-old)*f;val clearance=config.gateRadius-b.spec.radius;val time=elapsed-config.dt+f*config.dt;if(time>=config.mixingSeconds && (captureTimes.isEmpty()||time-captureTimes.last()>=config.pauseSeconds) && clearance>0 && at.x*at.x+(at.z-gateZ).pow(2)<=clearance*clearance && f<fraction){fraction=f;crossing=b}}
+            }
+            crossing?.let{it.active=false;order.add(it.spec.id);captureTimes.add(elapsed-config.dt+fraction*config.dt)}
+            fun boundaries(){for(b in bs){if(!b.active)continue
                 val limit=CHAMBER_RADIUS-b.spec.radius;val l=b.p.norm();if(l>limit){val radial=b.p.unit();b.p=radial*limit;surface(elapsed,b,radial*(-1.0),axis.cross(radial*CHAMBER_RADIUS),0)}
                 for(c in lifters){val delta=b.p-c;val rr=b.spec.radius+.038;val sq=delta.norm2();if(sq<rr*rr && sq>1e-16){val n=delta.unit();b.p=c+n*rr;surface(elapsed,b,n,axis.cross(c),-1)}}
             }
-            // Three sequential contact sweeps; geometric correction and impulse with Coulomb friction.
-            repeat(3){for(i in 0..47){val a=bs[i];if(!a.active)continue;for(k in i+1..48){val b=bs[k];if(!b.active)continue
+            }
+            repeat(6){boundaries();for(i in 0..47){val a=bs[i];if(!a.active)continue;for(k in i+1..48){val b=bs[k];if(!b.active)continue
                 val dx=b.p.x-a.p.x;val dy=b.p.y-a.p.y;val dz=b.p.z-a.p.z;val rr=a.spec.radius+b.spec.radius;val sq=dx*dx+dy*dy+dz*dz
                 if(sq>=rr*rr||sq<1e-16)continue
                 val dist=sqrt(sq);val n=V(dx/dist,dy/dist,dz/dist);val ia=1/a.spec.mass;val ib=1/b.spec.mass;val pen=rr-dist;maxPen=max(maxPen,pen)
@@ -116,14 +121,17 @@ object PhysicalEngine {
                     impact(elapsed,a,b,j,.5/(ia+ib)*vn*vn)
                 }
             }}}
-            for(b in bs){if(!b.active)continue;val lim=CHAMBER_RADIUS-b.spec.radius;if(b.p.norm2()>lim*lim){val n=b.p.unit();b.p=n*lim;surface(elapsed,b,n*(-1.0),axis.cross(n*CHAMBER_RADIUS),0)};b.maxSpeed=max(b.maxSpeed,b.v.norm());check(b.p.norm2().isFinite()&&b.v.norm2().isFinite()&&b.spin.norm2().isFinite()){"Instabilitate numerică"}}
-            // No forced selection: if no ball reaches this hypothetical gate the run may be incomplete.
-            if(elapsed>=config.mixingSeconds && (captureTimes.isEmpty()||elapsed-captureTimes.last()>=config.pauseSeconds)) {
-                val b=bs.filter{it.active && (it.p-gate).norm2()<=config.gateRadius.pow(2)}.minByOrNull{(it.p-gate).norm2()}
-                if(b!=null){b.active=false;order.add(b.spec.id);captureTimes.add(elapsed);if(order.size==6)break}
+            boundaries()
+            var stepResidual=0.0
+            for(i in bs.indices){val b=bs[i];if(!b.active)continue;b.maxSpeed=max(b.maxSpeed,b.v.norm());check(b.p.norm2().isFinite()&&b.v.norm2().isFinite()&&b.spin.norm2().isFinite()){"Instabilitate numerică"}
+                stepResidual=max(stepResidual,b.p.norm()+b.spec.radius-CHAMBER_RADIUS)
+                for(c in lifters)stepResidual=max(stepResidual,b.spec.radius+.038-(b.p-c).norm())
+                for(k in i+1 until bs.size){val a=bs[k];if(!a.active)continue;val rr=a.spec.radius+b.spec.radius;val dx=b.p.x-a.p.x;val dy=b.p.y-a.p.y;val dz=b.p.z-a.p.z;val sq=dx*dx+dy*dy+dz*dz;if(sq<rr*rr)stepResidual=max(stepResidual,rr-sqrt(sq))}
             }
+            residual=max(residual,stepResidual);if(stepResidual>.001)violations++
+            if(order.size==6)break
         }
-        return SimResult(scenario,seed,order,captureTimes,elapsed,collisions,events,bs.map{BallMetrics(it.spec.id,it.hits,it.energy,it.maxSpeed)},specs,config,maxPen)
+        return SimResult(scenario,seed,order,captureTimes,elapsed,collisions,events,bs.map{BallMetrics(it.spec.id,it.hits,it.energy,it.maxSpeed)},specs,config,maxPen,residual,violations)
     }
 }
 object AcousticEngine {
@@ -136,6 +144,17 @@ object AcousticEngine {
         val peak=signal.maxOfOrNull{abs(it)}?:0.0;val scale=if(peak>0) .9/peak else 0.0
         val out=ByteArrayOutputStream();fun s(v:String){out.write(v.toByteArray(Charsets.US_ASCII))};fun i(v:Int){repeat(4){out.write(v ushr (8*it) and 255)}};fun h(v:Int){repeat(2){out.write(v ushr (8*it) and 255)}}
         s("RIFF");i(36+signal.size*2);s("WAVEfmt ");i(16);h(1);h(1);i(SAMPLE_RATE);i(SAMPLE_RATE*2);h(2);h(16);s("data");i(signal.size*2);for(x in signal)h((x*scale*32767).roundToInt());return out.toByteArray()
+    }
+    fun fftSpectrum(result:SimResult,ball:Int?=null):List<Pair<Double,Double>> {
+        val wav=wave(result,ball=ball);val n=2048;val step=n/2;val count=(wav.size-44)/2
+        val powers=DoubleArray(n/2+1);var offset=0
+        while(offset+n<=count){val re=DoubleArray(n){i->val at=44+2*(offset+i);val sample=((wav[at].toInt() and 255) or (wav[at+1].toInt() shl 8)).toShort().toDouble()/32768;sample*(.5-.5*cos(2*PI*i/(n-1)))};val im=DoubleArray(n)
+            var j=0;for(i in 1 until n){var bit=n shr 1;while((j and bit)!=0){j=j xor bit;bit=bit shr 1};j=j xor bit;if(i<j){val v=re[i];re[i]=re[j];re[j]=v}}
+            var len=2;while(len<=n){for(i in 0 until n step len)for(k in 0 until len/2){val angle=-2*PI*k/len;val a=i+k;val b=a+len/2;val x=re[b]*cos(angle)-im[b]*sin(angle);val y=re[b]*sin(angle)+im[b]*cos(angle);re[b]=re[a]-x;im[b]=im[a]-y;re[a]+=x;im[a]+=y};len*=2}
+            for(i in powers.indices)powers[i]+=re[i]*re[i]+im[i]*im[i];offset+=step
+        }
+        val peak=powers.maxOrNull()?:0.0;if(peak<=0)return emptyList()
+        return powers.indices.map{it*SAMPLE_RATE.toDouble()/n to 10*log10(max(1e-12,powers[it]/peak))}
     }
     fun spectrum(result:SimResult,ball:Int?=null):List<Pair<Int,Double>> {
         // Energy-weighted distribution of simulated modal frequencies, not FFT of a real recording.
