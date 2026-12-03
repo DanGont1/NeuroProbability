@@ -81,3 +81,31 @@ object RankEngine {
     }
     fun histogram(tickets:List<List<Int>>, result:Draw):IntArray {val a=IntArray(7);for(t in tickets)a[t.count{it in result.balls}]++;return a}
 }
+
+// Isolated from ranking: strictly parse the official latest-result block, not quotas or ads.
+object OfficialLatest {
+    fun parse(text:String):Draw {
+        val clean=text.replace('\u00a0',' ').replace('\u202f',' ').replace(Regex("\\s+")," ")
+        val re=Regex("Ergebnisse\\s+vom\\s+(?:Mittwoch|Samstag),?\\s+den\\s+(\\d{2}\\.\\d{2}\\.\\d{4})\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+Superzahl\\s+([0-9])(?![0-9])",RegexOption.IGNORE_CASE)
+        val draws=re.findAll(clean).map{m->
+            val date=LocalDate.parse(m.groupValues[1],java.time.format.DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(java.time.format.ResolverStyle.STRICT))
+            require(date.dayOfWeek in listOf(DayOfWeek.WEDNESDAY,DayOfWeek.SATURDAY))
+            Draw(date,(2..7).map{m.groupValues[it].toInt()}.sorted(),m.groupValues[8].toInt())
+        }.distinct().toList()
+        require(draws.size==1){"Blocul oficial de rezultate nu a putut fi identificat fără ambiguitate"}
+        return draws.single()
+    }
+    fun appendIfNext(rows:List<Draw>,draw:Draw):List<Draw> {
+        require(rows.size==50)
+        if(draw.date<=rows.last().date){rows.find{it.date==draw.date}?.let{DrawArchive.combine(it,draw)};return rows}
+        require(draw.date==DrawArchive.next(rows.last().date)){"Sursa oficială are o rundă mai nouă, dar lipsesc runde intermediare"}
+        return DrawArchive.merge(rows,listOf(draw))
+    }
+}
+
+// Presentation only: 2 = exact, 1 = neighbour, 0 = no match. No wraparound.
+internal fun matchKind(number:Int, drawn:List<Int>):Int = when {
+    number in drawn -> 2
+    drawn.any { abs(number-it)==1 } -> 1
+    else -> 0
+}
