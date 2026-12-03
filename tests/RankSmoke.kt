@@ -20,5 +20,12 @@ fun main(){
         println("${c.model} ${c.windows}: 10/10 distinct, overlap<=3, deterministic, frequencies correct, control=10")
     }
     val test=RankEngine.histogram(listOf(listOf(1,2,3,4,5,6),listOf(1,2,8,9,10,11),listOf(7,8,9,10,11,12)),new);check(test[6]==1&&test[2]==1&&test[0]==1&&test.sum()==3)
+    val fixture="Ergebnisse vom Mittwoch, den 02.12.2026\n 6 8 11 20 26 36 Superzahl 5 Gezogene Reihenfolge 8 11 36 26 20 6 Spiel 77"
+    val parsed=OfficialLatest.parse(fixture);check(parsed.date==LocalDate.of(2026,12,2)&&parsed.balls==listOf(6,8,11,20,26,36)&&parsed.sz==5)
+    val nextOfficial=parsed.copy(date=DrawArchive.next(rows.last().date));val rolled=OfficialLatest.appendIfNext(rows,nextOfficial);check(rolled.size==50&&rolled.first()==rows[1]&&rolled.last()==nextOfficial);check(OfficialLatest.appendIfNext(rolled,nextOfficial)==rolled)
+    check(runCatching{OfficialLatest.parse(fixture.replace("Superzahl 5","Superzahl X"))}.isFailure);check(runCatching{OfficialLatest.appendIfNext(rows,parsed.copy(date=DrawArchive.next(nextOfficial.date)))}.isFailure)
+    println("OK: official text fixture, rolling 50, duplicate and gap rejection (not live HTTP)")
+    check(matchKind(6,listOf(6,7))==2);check(matchKind(5,listOf(6,7))==1);check(matchKind(8,listOf(6,7))==1);check(matchKind(9,listOf(6,7))==0);check(matchKind(1,listOf(49))==0);check(matchKind(49,listOf(1))==0);check(matchKind(10,emptyList())==0)
+    println("OK: exact green, neighbour yellow, no wraparound")
     println("OK: active50, duplicate/conflict, strict engine boundary, 4 models, result matching")
 }
