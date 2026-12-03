@@ -12,7 +12,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test Kotlin Physical V5 engine
+      - name: Test Kotlin Statistical V6 engine
         run: |
           set -euo pipefail
           if ! command -v kotlinc >/dev/null; then
@@ -20,10 +20,10 @@ jobs:
             unzip -q /tmp/kotlin.zip -d /tmp/kotlin
             export PATH="/tmp/kotlin/kotlinc/bin:$PATH"
           fi
-          kotlinc -version
-          src=app/src/main/physical/com/neuroprobability
-          kotlinc "$src"/{PhysicalEngine,ResearchLab}.kt tests/PhysicalV5Smoke.kt -d /tmp/neuro-tests.jar
-          kotlin -classpath /tmp/neuro-tests.jar com.neuroprobability.PhysicalV5SmokeKt
+          kotlinc app/src/main/java/com/neuroprobability/RankEngine.kt tests/RankSmoke.kt -d /tmp/neuro-tests.jar
+          kotlin -classpath /tmp/neuro-tests.jar com.neuroprobability.RankSmokeKt
+      - name: Test rolling CSV
+        run: python3 tests/test_rolling_csv.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
