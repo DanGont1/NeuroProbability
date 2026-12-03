@@ -42,4 +42,11 @@ fun main(){
     }
     println("OK: actual progress events and unchanged selections for all 4 models")
     println("OK: active50, duplicate/conflict, strict engine boundary, 4 models, result matching")
+    val new2=Draw(DrawArchive.next(new.date),listOf(7,8,9,10,11,12),2)
+    val records=DrawZoneHistory.capture(rows,listOf(new2,new,new));check(records.size==2)
+    for(c in Config.presets){val z1=RankEngine.analyze(rows,c).associate{it.number to it.zone};val z2=RankEngine.analyze(updated,c).associate{it.number to it.zone};check(records[0].models.getValue(c.model)==new.balls.map{z1.getValue(it)});check(records[1].models.getValue(c.model)==new2.balls.map{z2.getValue(it)});check(zoneCounts(new.balls,z1).sum()==6)}
+    check(DrawZoneHistory.capture(rows,listOf(new2)).isEmpty()) // missing previous draw; no invented history
+    check(DrawZoneHistory.capture(rows,listOf(rows.last())).isEmpty())
+    val longIncoming=generateSequence(new){d->Draw(DrawArchive.next(d.date),d.balls,d.sz)}.take(55).toList();check(DrawZoneHistory.capture(rows,longIncoming).size==50)
+    println("OK: historical zones use exactly 50 prior draws, chronological import, gaps unclassified, metadata bounded to 50")
 }
