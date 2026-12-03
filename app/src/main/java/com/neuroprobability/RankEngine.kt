@@ -114,9 +114,5 @@ object OfficialLatest {
     }
 }
 
-// Presentation only: 2 = exact, 1 = neighbour, 0 = no match. No wraparound.
-internal fun matchKind(number:Int, drawn:List<Int>):Int = when {
-    number in drawn -> 2
-    drawn.any { abs(number-it)==1 } -> 1
-    else -> 0
-}
+// Presentation only: highlight exact matches.
+internal fun isExactMatch(number:Int, drawn:List<Int>):Boolean = number in drawn
