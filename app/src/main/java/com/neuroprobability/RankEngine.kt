@@ -116,3 +116,25 @@ object OfficialLatest {
 
 // Presentation only: highlight exact matches.
 internal fun isExactMatch(number:Int, drawn:List<Int>):Boolean = number in drawn
+
+
+// Presentation metadata only. Never used as input by RankEngine.select/analyze.
+internal data class DrawZoneRecord(val date:LocalDate,val balls:List<Int>,val models:Map<String,List<Int>>)
+internal object DrawZoneHistory {
+    fun capture(old:List<Draw>,incoming:List<Draw>):List<DrawZoneRecord> {
+        require(old.size==DrawArchive.LIMIT)
+        var rolling=old.sortedBy{it.date}
+        val records=mutableListOf<DrawZoneRecord>()
+        val future=incoming.filter{it.date>rolling.last().date}.groupBy{it.date}.toSortedMap().values.map{group->group.fold(null as Draw?){a,b->DrawArchive.combine(a,b)}!!}
+        for(d in future){
+            if(DrawArchive.next(rolling.last().date)==d.date && rolling.zipWithNext().all{(a,b)->DrawArchive.next(a.date)==b.date}){
+                val models=Config.presets.associate{c->val zones=RankEngine.analyze(rolling,c).associate{it.number to it.zone};c.model to d.balls.sorted().map{zones.getValue(it)}}
+                records.add(DrawZoneRecord(d.date,d.balls.sorted(),models))
+                if(records.size>DrawArchive.LIMIT)records.removeAt(0)
+            }
+            rolling=DrawArchive.merge(rolling,listOf(d))
+        }
+        return records
+    }
+}
+internal fun zoneCounts(balls:List<Int>,zones:Map<Int,Int>):List<Int> = (0..2).map{z->balls.count{zones[it]==z}}

@@ -78,9 +78,38 @@ internal class ResearchStore(context:Context) {
             val result=JSONObject().put("date",d.date.toString()).put("balls",JSONArray(d.balls.sorted())).put("checked",Instant.now().toString()).put("hist",JSONArray(RankEngine.histogram(a,d).toList())).put("controlHist",JSONArray(RankEngine.histogram(b,d).toList())).put("matches",JSONArray(a.map{t->JSONArray(t.filter{it in d.balls})}));f.put("result",result);n++
         };return n
     }
+    // Keep only metadata for the active 50 draws. Historical forecast snapshots remain separate.
+    private fun zoneHistory(l:JSONObject)=l.optJSONObject("drawZones")?:JSONObject().also{l.put("drawZones",it)}
+    private fun zoneKey(d:Draw)=hash(d.balls.sorted().joinToString(","))
+    private fun captureZones(l:JSONObject,old:List<Draw>,incoming:List<Draw>,next:List<Draw>){
+        val h=zoneHistory(l)
+        for(r in DrawZoneHistory.capture(old,incoming)){
+            val key=r.date.toString();val models=JSONObject();for((m,z) in r.models)models.put(m,JSONArray(z))
+            if(!h.has(key))h.put(key,JSONObject().put("ballsHash",hash(r.balls.joinToString(","))).put("models",models))
+        }
+        val keep=next.map{it.date.toString()}.toSet();val remove=h.keys().asSequence().filter{it !in keep}.toList();remove.forEach{h.remove(it)}
+    }
+    fun archiveZones(rows:List<Draw>,model:String):Map<LocalDate,List<Int>> = synchronized(lock){
+        require(model in Config.presets.map{it.model});val l=logInternal();val h=zoneHistory(l)
+        val reports=objects(l.getJSONArray("forecasts")).filter{config(it.getJSONObject("config"))==Config.presets.first{c->c.model==model}}.associateBy{it.getString("target")}
+        rows.mapNotNull{d->
+            val key=d.date.toString();val record=h.optJSONObject(key)
+            val saved=if(record!=null&&record.optString("ballsHash")==zoneKey(d))record.optJSONObject("models")?.optJSONArray(model)?.let(::ints) else null
+            val f=reports[key];val fallback=if(f!=null&&f.has("result")&&ints(f.getJSONObject("result").getJSONArray("balls")).sorted()==d.balls.sorted()&&DrawArchive.next(LocalDate.parse(f.getString("baseLast")))==d.date){val zones=objects(f.getJSONArray("numbers")).associate{it.getInt("n") to it.getInt("zone")};d.balls.sorted().map{zones[it]?:-1}}else null
+            (saved?:fallback)?.takeIf{it.size==6&&it.all{z->z in 0..2}}?.let{d.date to it}
+        }.toMap()
+    }
+    private fun restoreZones(l:JSONObject,source:JSONObject?,rows:List<Draw>){
+        if(source==null)return;val h=zoneHistory(l)
+        for(d in rows){val key=d.date.toString();if(h.has(key))continue;val entry=source.optJSONObject(key)?:continue;if(entry.optString("ballsHash")!=zoneKey(d))continue;val models=entry.optJSONObject("models")?:continue;val verified=JSONObject()
+            for(c in Config.presets){val a=models.optJSONArray(c.model)?:continue;val z=runCatching{ints(a)}.getOrNull()?:continue;if(z.size==6&&z.all{it in 0..2})verified.put(c.model,JSONArray(z))}
+            if(verified.length()>0)h.put(key,JSONObject().put("ballsHash",zoneKey(d)).put("models",verified))
+        }
+    }
     fun merge(incoming:List<Draw>):SyncResult=synchronized(lock){
         require(incoming.all{!it.date.isAfter(nowBerlin().toLocalDate()) && !Instant.now().isBefore(cutoff(it.date))}){"Data extragerii este în viitor sau înaintea orei de blocare"}
         val old=archiveInternal();val next=DrawArchive.merge(old,incoming);val ledger=logInternal();val added=next.count{n->old.none{it.date==n.date}}
+        captureZones(ledger,old,incoming,next)
         val before=objects(ledger.getJSONArray("forecasts")).filter{it.has("result")}.map{it.getString("id")}.toSet()
         val n=settle(ledger,(old+incoming).distinctBy{it.date});val checked=objects(ledger.getJSONArray("forecasts")).filter{it.has("result")&&it.getString("id") !in before}.map{f->"${f.getString("target")} · ${f.getString("variant")}: "+ints(f.getJSONObject("result").getJSONArray("hist")).mapIndexed{i,v->"$i=$v"}.joinToString(" · ")};write(logFile,ledger.toString());write(csvFile,DrawArchive.csv(next))
         SyncResult(added,n,"$added extrageri noi · $n pronosticuri verificate · CSV: 50 · ultima ${next.last().date}"+if(checked.isEmpty())"" else "\n"+checked.joinToString("\n"))
@@ -117,6 +146,6 @@ internal class ResearchStore(context:Context) {
     fun restore(text:String):SyncResult=synchronized(lock){
         val b=JSONObject(text);require(b.getInt("schema")==1);val rows=DrawArchive.parse(b.getString("activeCsv").lineSequence());require(rows.size==50);val merged=DrawArchive.merge(archiveInternal(),rows);val configs=objects(b.getJSONArray("configs")).map(::config);require(configs.map{it.model}.toSet()==Config.presets.map{it.model}.toSet());val incoming=objects(b.getJSONObject("ledger").getJSONArray("forecasts"));val l=logInternal();val map=objects(l.getJSONArray("forecasts")).associateBy{it.getString("id")}.toMutableMap()
         for(f in incoming){val c=config(f.getJSONObject("config"));val target=LocalDate.parse(f.getString("target"));require(f.getString("id")==hash("NP-RANK-05|$target|${c.json()}"));Instant.parse(f.getString("created"));f.put("retrospective",!isProspective(f));for(k in listOf("tickets","control")){val ts=tickets(f.getJSONArray(k));require(ts.size==c.count&&ts.distinct().size==ts.size&&ts.all{it.size==6&&it.distinct().size==6&&it.all{n->n in 1..49}})};require(objects(f.getJSONArray("numbers")).size==49);val old=map[f.getString("id")];if(old==null)map[f.getString("id")]=f else if(!old.has("result")&&f.has("result")){require(old.getJSONArray("tickets").toString()==f.getJSONArray("tickets").toString());map[f.getString("id")]=f}}
-        l.put("forecasts",JSONArray(map.values.toList()));val n=settle(l,merged);write(logFile,l.toString());write(csvFile,DrawArchive.csv(merged));configs.forEach(::setConfig);setActive(b.getString("activeModel").takeIf{it in Config.presets.map{p->p.model}}?:"NP-04");setAuto(b.optBoolean("auto",true));SyncResult(0,n,"Backup combinat; ${map.size} rapoarte; CSV 50")
+        l.put("forecasts",JSONArray(map.values.toList()));captureZones(l,archiveInternal(),rows,merged);restoreZones(l,b.getJSONObject("ledger").optJSONObject("drawZones"),merged);val n=settle(l,merged);write(logFile,l.toString());write(csvFile,DrawArchive.csv(merged));configs.forEach(::setConfig);setActive(b.getString("activeModel").takeIf{it in Config.presets.map{p->p.model}}?:"NP-04");setAuto(b.optBoolean("auto",true));SyncResult(0,n,"Backup combinat; ${map.size} rapoarte; CSV 50")
     }
 }
