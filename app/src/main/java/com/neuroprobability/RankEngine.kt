@@ -53,6 +53,8 @@ class Lcg(seed: Long) {
     fun next():Double { state=(1664525L*state+1013904223L) and 0xffffffffL;return state/4294967296.0 }
     fun sample():List<Int> { val a=IntArray(49){it+1};for(i in 0..5){val j=i+(next()*(49-i)).toInt();val v=a[i];a[i]=a[j];a[j]=v};return a.take(6).sorted() }
 }
+// Progress events report completed operations only; no simulated work or delay.
+data class GenerationStep(val stage:String,val done:Int,val total:Int)
 object RankEngine {
     private fun zone(rank:Double)=if(rank<=16)0 else if(rank<=33)1 else 2
     private fun ranks(values:DoubleArray):DoubleArray {
@@ -60,23 +62,32 @@ object RankEngine {
         while(i<49){var j=i+1;while(j<49 && values[order[j]]==values[order[i]])j++;for(k in i until j)result[order[k]]=(i+1+j)/2.0;i=j};return result
     }
     private fun counts(rows:List<Draw>, end:Int,w:Int):IntArray {val a=IntArray(49);for(i in maxOf(0,end-w) until end)for(n in rows[i].balls)a[n-1]++;return a}
-    fun analyze(input:List<Draw>, config:Config):List<NumberInfo> {
+    fun analyze(input:List<Draw>, config:Config, progress:(GenerationStep)->Unit={}):List<NumberInfo> {
         require(input.size==50 && input.map{it.date}.distinct().size==50) { "Motorul acceptă EXACT 50 de extrageri" }
         val rows=input.sortedBy{it.date};val ws=config.windows
-        val hist=(40..50).map{end-> val rs=ws.map{w->ranks(counts(rows,end,w).map{it.toDouble()}.toDoubleArray())};ranks(DoubleArray(49){j->-rs.sumOf{it[j]}})}
+        progress(GenerationStep("Ferestre și istoric de rang",0,11))
+        val hist=(40..50).map{end-> val rs=ws.map{w->ranks(counts(rows,end,w).map{it.toDouble()}.toDoubleArray())};ranks(DoubleArray(49){j->-rs.sumOf{it[j]}}).also{progress(GenerationStep("Ferestre și istoric de rang",end-39,11))}}
         val cur=hist.last();val freq=ws.map{counts(rows,50,it)};val f50=counts(rows,50,50);val rs=freq.map{ranks(it.map{v->v.toDouble()}.toDoubleArray())}
         val z=IntArray(49);cur.indices.sortedWith(compareBy<Int>{cur[it]}.thenBy{it}).forEachIndexed{i,j->z[j]=zone((i+1).toDouble())}
+        progress(GenerationStep("Analiză și scoruri pentru numere",0,49))
         return (0..48).map{j->val v=hist[9][j]-cur[j];val v5=hist[5][j]-cur[j];val cc=rs.map{zone(it[j])};var age=1;for(k in 9 downTo 0){if(zone(hist[k][j])!=zone(cur[j]))break;age++};val changes=(1..10).count{zone(hist[it][j])!=zone(hist[it-1][j])}
             val components=listOf(if(abs(v)<=.5).22 else if(abs(v)<=3).08 else -.12,if(abs(v5)<=.5).18 else if(v5>3&&v5<=8).12 else if(abs(v5)>8)-.10 else 0.0,if(cc.all{it==0}).17 else if(cc.all{it==2})-.08 else 0.0,if(age>=8&&z[j]==0).06 else 0.0,if(changes<=1).08 else 0.0,if(z[j]==2&&v>0&&v<=3).10 else 0.0)
             var score=0.0;for(k in 0..5)score+=components[k]*config.weights[k]
-            NumberInfo(j+1,cur[j],z[j],freq.map{it[j]},f50[j],v,v5,score)
+            NumberInfo(j+1,cur[j],z[j],freq.map{it[j]},f50[j],v,v5,score).also{progress(GenerationStep("Analiză și scoruri pentru numere",j+1,49))}
         }
     }
-    fun select(info:List<NumberInfo>, c:Config, seed:Long, random:Boolean=false):List<Candidate> {
+    fun select(info:List<NumberInfo>, c:Config, seed:Long, random:Boolean=false, progress:(GenerationStep)->Unit={}):List<Candidate> {
         require(info.size==49);val rng=Lcg(seed);val seen=HashSet<List<Int>>();val pool=ArrayList<Candidate>(c.candidates);val points=info.associate{it.number to it.score}
-        while(pool.size<c.candidates){val t=rng.sample();if(seen.add(t))pool.add(Candidate(t,t.sumOf{points.getValue(it)}/6,pool.size+1))}
-        val ordered=if(random)pool else pool.sortedByDescending{it.score};val chosen=mutableListOf<Candidate>()
-        for((i,x)in ordered.withIndex()){if(chosen.all{y->x.balls.count{it in y.balls}<=c.overlap})chosen.add(x.copy(rank=i+1));if(chosen.size==c.count)break}
+        val prefix=if(random) "Control aleatoriu" else "Model statistic"
+        val poolStage="$prefix · candidați unici"
+        progress(GenerationStep(poolStage,0,c.candidates))
+        while(pool.size<c.candidates){val t=rng.sample();if(seen.add(t)){pool.add(Candidate(t,t.sumOf{points.getValue(it)}/6,pool.size+1));if(pool.size%100==0||pool.size==c.candidates)progress(GenerationStep(poolStage,pool.size,c.candidates))}}
+        if(!random)progress(GenerationStep("Clasificare candidați",0,pool.size))
+        val ordered=if(random)pool else pool.sortedByDescending{it.score}
+        if(!random)progress(GenerationStep("Clasificare candidați",pool.size,pool.size))
+        val chosen=mutableListOf<Candidate>();val filterStage="$prefix · selecție cu suprapunere limitată"
+        progress(GenerationStep(filterStage,0,c.count))
+        for((i,x)in ordered.withIndex()){if(chosen.all{y->x.balls.count{it in y.balls}<=c.overlap}){chosen.add(x.copy(rank=i+1));progress(GenerationStep(filterStage,chosen.size,c.count))};if(chosen.size==c.count)break}
         return chosen
     }
     fun histogram(tickets:List<List<Int>>, result:Draw):IntArray {val a=IntArray(7);for(t in tickets)a[t.count{it in result.balls}]++;return a}

@@ -54,17 +54,19 @@ internal class ResearchStore(context:Context) {
     fun setAuto(on:Boolean){prefs.edit().putBoolean("auto",false).commit()}
     fun status()=prefs.getString("status","Nicio sincronizare încă")?:""
     fun status(s:String){prefs.edit().putString("status",s).apply()}
-    fun generate(c:Config):JSONObject=synchronized(lock){
+    fun generate(c:Config, progress:(GenerationStep)->Unit={}):JSONObject=synchronized(lock){
+        progress(GenerationStep("Validare bază activă",0,50))
         val rows=archiveInternal();require(rows.zipWithNext().all{(a,b)->DrawArchive.next(a.date)==b.date}){"Baza are date lipsă între extragerile de miercuri/sâmbătă. Completează extragerile verificate înainte de generare."};val target=DrawArchive.next(rows.last().date);val now=Instant.now()
+        progress(GenerationStep("Validare bază activă",rows.size,50))
         val ledger=logInternal();val arr=ledger.getJSONArray("forecasts");val id=hash("NP-RANK-05|$target|${c.json()}")
-        objects(arr).firstOrNull{it.getString("id")==id}?.let{return@synchronized it}
+        objects(arr).firstOrNull{it.getString("id")==id}?.let{progress(GenerationStep("Recuperat din memoria locală",1,1));return@synchronized it}
         val seed=(20261203L+target.toEpochDay()*811L) and 0xffffffffL
-        val info=RankEngine.analyze(rows,c);val chosen=RankEngine.select(info,c,seed);require(chosen.size==c.count){"Doar ${chosen.size}/${c.count} combinații respectă limita de suprapunere. Schimbă setările; nimic nu a fost salvat."}
-        val control=RankEngine.select(info,c,seed,true);require(control.size==c.count){"Controlul aleatoriu nu poate respecta configurația."}
+        val info=RankEngine.analyze(rows,c,progress);val chosen=RankEngine.select(info,c,seed,progress=progress);require(chosen.size==c.count){"Doar ${chosen.size}/${c.count} combinații respectă limita de suprapunere. Schimbă setările; nimic nu a fost salvat."}
+        val control=RankEngine.select(info,c,seed,true,progress);require(control.size==c.count){"Controlul aleatoriu nu poate respecta configurația."}
         val snapshot=JSONObject().put("id",id).put("formula","NP-RANK-05").put("target",target.toString()).put("created",now.toString()).put("baseFirst",rows.first().date.toString()).put("baseLast",rows.last().date.toString()).put("baseHash",hash(DrawArchive.csv(rows))).put("seed",seed).put("config",c.json()).put("variant",c.id()).put("numbers",JSONArray(info.map{it.json()})).put("tickets",JSONArray(chosen.map{it.json()})).put("control",JSONArray(control.map{it.json()}))
         // Use the actual persistence time; late reports remain retrospective.
         snapshot.put("created",Instant.now().toString()).put("retrospective",!isProspective(snapshot))
-        arr.put(snapshot);write(logFile,ledger.toString());snapshot
+        progress(GenerationStep("Salvare raport local",0,1));arr.put(snapshot);write(logFile,ledger.toString());progress(GenerationStep("Salvare raport local",1,1));snapshot
     }
     private fun settle(ledger:JSONObject,draws:List<Draw>):Int{
         val byDate=draws.associateBy{it.date.toString()};var n=0
