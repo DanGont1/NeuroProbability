@@ -27,5 +27,15 @@ fun main(){
     println("OK: official text fixture, rolling 50, duplicate and gap rejection (not live HTTP)")
     check(matchKind(6,listOf(6,7))==2);check(matchKind(5,listOf(6,7))==1);check(matchKind(8,listOf(6,7))==1);check(matchKind(9,listOf(6,7))==0);check(matchKind(1,listOf(49))==0);check(matchKind(49,listOf(1))==0);check(matchKind(10,emptyList())==0)
     println("OK: exact green, neighbour yellow, no wraparound")
+    for(c in Config.presets){
+        val events=mutableListOf<GenerationStep>();val info=RankEngine.analyze(rows,c,events::add)
+        check(info==RankEngine.analyze(rows,c));val chosen=RankEngine.select(info,c,20261203,progress=events::add)
+        check(chosen==RankEngine.select(info,c,20261203));check(RankEngine.select(info,c,20261203,true,events::add)==RankEngine.select(info,c,20261203,true))
+        val expected=mapOf("Ferestre și istoric de rang" to 11,"Analiză și scoruri pentru numere" to 49,"Model statistic · candidați unici" to c.candidates,"Clasificare candidați" to c.candidates,"Model statistic · selecție cu suprapunere limitată" to c.count,"Control aleatoriu · candidați unici" to c.candidates,"Control aleatoriu · selecție cu suprapunere limitată" to c.count)
+        check(events.map{it.stage}.toSet()==expected.keys)
+        for((stage,total) in expected){val e=events.filter{it.stage==stage};check(e.first().done==0&&e.last().done==total&&e.all{it.total==total&&it.done in 0..total}&&e.zipWithNext().all{(a,b)->a.done<=b.done})}
+        val zones=info.associate{it.number to it.zone};check(chosen.flatMap{it.balls}.all{zones.getValue(it) in 0..2})
+    }
+    println("OK: actual progress events and unchanged selections for all 4 models")
     println("OK: active50, duplicate/conflict, strict engine boundary, 4 models, result matching")
 }
