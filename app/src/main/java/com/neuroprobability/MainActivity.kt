@@ -22,6 +22,7 @@ class MainActivity:Activity(){
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
     private var page="home"
+    private var section="home"
     private var pendingExport:ByteArray?=null
     private var detailId:String?=null
     private var archiveModel:String?=null
@@ -29,9 +30,10 @@ class MainActivity:Activity(){
     private val bg=Color.rgb(17,24,32);private val panel=Color.rgb(31,43,53);private val fg=Color.rgb(232,239,244);private val muted=Color.rgb(165,183,196)
     private val hot=Color.rgb(248,167,92);private val warm=Color.rgb(241,218,122);private val cold=Color.rgb(125,194,249);private val positive=Color.rgb(122,217,162)
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);store=ResearchStore(this);window.statusBarColor=bg;window.navigationBarColor=bg;try{store.archive();home();SyncJob.schedule(this,false)}catch(e:Exception){screen("Eroare de inițializare","home");label(e.message?:"Eroare")}}
-    override fun onResume(){super.onResume();if(!::store.isInitialized||busy)return;if(page=="home")home() else if(page=="active")activeForecasts() else if(page=="results")results() else if(page=="detail")store.forecasts().firstOrNull{it.getString("id")==detailId}?.let{detail(it)}}
+    override fun onResume(){super.onResume();if(!::store.isInitialized||busy)return;if(page=="home")home() else if(page=="lottoHome")lottoHome() else if(page=="euroHome")euroHome() else if(page=="active")activeForecasts() else if(page=="results")results() else if(page=="detail")store.forecasts().firstOrNull{it.getString("id")==detailId}?.let{detail(it)}}
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
-    private fun screen(title:String,p:String){page=p;val sc=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true};root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),dp(28))};sc.addView(root);setContentView(sc);sc.setOnApplyWindowInsetsListener{v,i->v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i};sc.requestApplyInsets();label(title,25,fg,true);if(p!="home")button("‹ Meniu principal"){home()}}
+    private fun screen(title:String,p:String){page=p;section=when{p=="home"||p=="backup"->"home";p=="busy"->section;p.startsWith("euro")->"euro";else->"lotto"};val sc=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true};root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),dp(28))};sc.addView(root);setContentView(sc);sc.setOnApplyWindowInsetsListener{v,i->v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i};sc.requestApplyInsets();label(title,25,fg,true);when(p){"home","busy"->Unit;"lottoHome","euroHome","backup"->button("‹ Meniu jocuri"){home()};else->button(if(section=="euro")"‹ Meniu EuroJackpot" else "‹ Meniu LOTTO 6aus49"){returnToSection()}}}
+    private fun returnToSection(){when(section){"euro"->euroHome();"lotto"->lottoHome();else->home()}}
     private fun dp(i:Int)=(i*resources.displayMetrics.density+.5f).toInt()
     private fun label(s:String,size:Int=15,color:Int=fg,bold:Boolean=false):TextView=TextView(this).apply{text=s;textSize=size.toFloat();setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(6),0,dp(6));root.addView(this)}
     private fun button(s:String,action:()->Unit){val b=Button(this).apply{text=s;isAllCaps=false;setTextColor(fg);backgroundTintList=ColorStateList.valueOf(Color.rgb(48,70,85));setPadding(dp(8),dp(5),dp(8),dp(5));setOnClickListener{if(!busy)try{action()}catch(e:Exception){message(e.message?:"Eroare")}}};root.addView(b,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})}
@@ -40,25 +42,184 @@ class MainActivity:Activity(){
     private fun modelPicker(title:String,callback:(String)->Unit){val names=Config.presets.map{"${it.model} · ${store.getConfig(it.model).windows.joinToString("+")}"}.toTypedArray();AlertDialog.Builder(this).setTitle(title).setItems(names){_,i->callback(Config.presets[i].model)}.show()}
     private fun modelLabel(c:Config)="${c.id()} · ${c.windows.joinToString("+")} · ${c.count} combinații · max. ${c.overlap} comune"
     private fun euroHome(){
-        screen("EuroJackpot · laborator virtual","euroHome");val rows=store.euro.archive();label("Bază activă: ${rows.size}/50 · ${rows.first().date} — ${rows.last().date}",17,positive,true)
-        label("5/50 + 2/12 · următoarea rundă ${EuroCore.next(rows.last().date)}",15);label("Evaluări strict retrospective, fără recomandări de joc. Frecvențele nu schimbă probabilitatea unei extrageri independente.",13,muted)
+        screen("EuroJackpot · 5/50 + 2/12","euroHome")
+        val rows=store.euro.archive();val total=store.euro.count()
+        label("Bază activă: ${rows.size}/50 extrageri · ultima ${rows.last().date}",17,positive,true)
+        label("Următoarea rundă: ${EuroCore.next(rows.last().date)} · Observer: $total runde",14,muted)
+        label("TESTARE ȘI ANALIZĂ",13,muted,true)
+        button("Frecvențe și ranguri F/C/R · 50"){euroAnalysis(rows,false)}
+        button("Eurozahlen · frecvențe și ranguri · 12"){euroAnalysis(rows,true)}
+        label("REZULTATE ȘI STATISTICI",13,muted,true)
+        button("Rezultate / rapoarte datate · 4 modele"){euroReports(0)}
+        button("Performanță · bare și procente"){task("Performanță EuroJackpot",{store.euro.totals()}){euroPerformance(it)}}
+        button("Statistici comparative · 4 modele"){task("Comparație EuroJackpot",{store.euro.totals()}){euroComparison(it)}}
+        button("Observer · $total runde · 52 configurații"){euroObserver(0)}
+        label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true)
+        button("Bază CSV · 50 extrageri"){euroCsv(rows)}
         button("Actualizare online · o singură rundă"){task("EuroJackpot · actualizare",{store.euro.online()}){r->euroHome();message(r)}}
         button("Import CSV · extrageri lipsă"){pick(104)}
         button("Adaugă extragere manual"){euroManual()}
-        button("Bază CSV · 50 extrageri"){screen("EuroJackpot · CSV 50","euroCsv");button("Înapoi la EuroJackpot"){euroHome()};button("Export CSV EuroJackpot"){save("EuroJackpot-active50.csv","text/csv",EuroCore.csv(rows))};for(d in rows.asReversed())label("${d.date} · ${d.main.joinToString(" ")} + ${d.extra.joinToString(" ")}",15)}
-        button("Frecvențe și ranguri F/C/R"){euroAnalysis(rows)}
-        button("Observer EuroJackpot · ${store.euro.count()} runde"){euroObserver(0)}
-        button("Test motor și SQLite EuroJackpot · izolat"){task("Test EuroJackpot",{store.euro.selfTest(rows)}){r->screen("Test EuroJackpot","euroTest");label(r,15,positive);button("Înapoi"){euroHome()}}}
+        label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true)
+        button("Configurații algoritm · protocol fix"){euroProtocol()}
+        button("Test motor și SQLite · izolat"){task("Test EuroJackpot",{store.euro.selfTest(rows)}){r->screen("Test EuroJackpot","euroTest");label(r,15,positive)}}
         button("Backup / Restore comun"){backup()}
-        label("Sincronizarea este manuală și independentă de 6aus49. Actualizarea online adaugă maximum o rundă, din WestLotto sau din arhiva secundară. Dacă o rundă nu este confirmată, importă un CSV cu antetul ${EuroCore.HEADER}. Înregistrările existente nu sunt suprascrise.",12,muted)
+        label("Rapoartele EuroJackpot sunt retrospective. Nu sunt estimări ale șanselor viitoare. Actualizarea adaugă maximum o rundă, fără a modifica LOTTO.",12,muted)
+    }
+    private fun euroCsv(rows:List<EuroDraw>){
+        screen("EuroJackpot · CSV 50","euroCsv")
+        label("${rows.first().date} — ${rows.last().date} · ${rows.size}/50",15,positive,true)
+        button("Export CSV EuroJackpot"){save("EuroJackpot-active50.csv","text/csv",EuroCore.csv(rows))}
+        for(d in rows.asReversed())label("${d.date} · ${d.main.joinToString(" ")} + ${d.extra.joinToString(" ")}",15)
+    }
+    private fun euroProtocol(){
+        screen("EuroJackpot · configurații","euroProtocol")
+        label("Protocol de referință EJ-OBS-01 · fix",16,positive,true)
+        for((i,w) in EuroCore.windows.withIndex())label("EJ-0${i+1} · ${w.joinToString("+")} extrageri",15)
+        label("50 extrageri active · 2500 candidați · 10 selecții și 10 controale / configurație · maximum 3 numere principale comune.",14,muted)
+        label("Observer: 13 configurații per model, coeficienți 1,0 / 0,5 / 1,5. Cele 52 de teste rămân separate de rapoartele de referință.",14,muted)
+        label("Configurarea nu este încă editabilă. Motorul LOTTO și setările sale nu sunt afectate.",13,muted)
+    }
+    private fun euroReports(offset:Int){
+        screen("EuroJackpot · rapoarte datate","euroReports")
+        val total=store.euro.count()
+        label("$total runde evaluate · 4 modele de referință per rundă",16,positive,true)
+        label("Rapoarte extrase din Observer, fără recalculare sau duplicare. Exclusiv retrospective.",13,muted)
+        if(total==0)label("Actualizează o rundă reală pentru a crea primul raport.",14,muted)
+        for(date in store.euro.page(offset))button("$date · 4 rapoarte REF"){euroReferenceRound(store.euro.detail(date),offset)}
+        if(offset>0)button("‹ Mai recente"){euroReports((offset-25).coerceAtLeast(0))}
+        if(offset+25<total)button("Mai vechi ›"){euroReports(offset+25)}
+    }
+    private fun euroReferenceRound(r:JSONObject,offset:Int){
+        screen("EuroJackpot · ${r.getString("date")}","euroReferenceRound")
+        button("Înapoi la rapoarte"){euroReports(offset)}
+        val actual=EuroCore.parse(r.getString("actual")).single()
+        label("Rezultat: ${actual.main.joinToString(" ")} + ${actual.extra.joinToString(" ")}",16,positive,true)
+        label("RETROSPECTIV · 4 modele standard REF",13,muted,true)
+        for(m in objects(r.getJSONArray("models"))){
+            val t=objects(m.getJSONArray("trials")).single{it.getString("id")=="REF"}
+            val h=ints(t.getJSONArray("hits")).map{it.toLong()}.toLongArray();val c=ints(t.getJSONArray("control")).map{it.toLong()}.toLongArray()
+            label("${m.getString("id")} · ${ints(m.getJSONArray("windows")).joinToString("+")}",17,positive,true)
+            euroRate("Model",h,positive);euroRate("Control aleatoriu",c,cold)
+            button("Detalii · ${m.getString("id")}"){euroReferenceDetail(r,m,t,offset)}
+        }
+        button("Toate cele 52 de configurații Observer"){euroRound(r,offset)}
+    }
+    private fun euroReferenceDetail(r:JSONObject,m:JSONObject,t:JSONObject,offset:Int){
+        screen("EuroJackpot · ${m.getString("id")} REF","euroReferenceDetail")
+        button("Înapoi la rapoartele rundei"){euroReferenceRound(r,offset)}
+        label("${r.getString("date")} · retrospectiv",14,muted)
+        val d=EuroCore.parse(r.getString("actual")).single()
+        val mainZones=objects(m.getJSONArray("main")).associate{it.getInt("n") to it.getInt("zone")}
+        val extraZones=objects(m.getJSONArray("extra")).associate{it.getInt("n") to it.getInt("zone")}
+        label("Rezultat principal",14,positive,true);drawTiles(d.main,mainZones)
+        label("Eurozahlen",14,positive,true);drawTiles(d.extra,extraZones)
+        val h=ints(t.getJSONArray("hits")).map{it.toLong()}.toLongArray();val c=ints(t.getJSONArray("control")).map{it.toLong()}.toLongArray()
+        euroRate("Model",h,positive);euroRate("Control aleatoriu",c,cold)
+        euroCategories(h,c)
+        label("Selecții istorice · 10",15,positive,true)
+        for(x in ObserverLedger.texts(t.getJSONArray("evidence")))label(x,13)
+        label("Control aleatoriu · 10",15,cold,true)
+        for(x in ObserverLedger.texts(t.getJSONArray("controls")))label(x,13)
+    }
+    private fun euroEligible(h:LongArray)=EuroCore.categories.indices.filter{EuroCore.categories[it] in EuroCore.eligible}.sumOf{h[it]}
+    private fun euroPercent(n:Long,total:Long)=if(total==0L)"—" else "%.1f%%".format(Locale.US,100.0*n/total)
+    private fun euroRate(title:String,h:LongArray,color:Int){
+        val total=h.sum();val n=euroEligible(h);label("$title · $n/$total eligibile · ${euroPercent(n,total)}",13,color,true)
+        if(total>0){val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;progress=(1000.0*n/total).toInt();progressTintList=ColorStateList.valueOf(color);progressBackgroundTintList=ColorStateList.valueOf(panel)};root.addView(bar,LinearLayout.LayoutParams(-1,dp(8)).apply{bottomMargin=dp(5)})}
+    }
+    private fun euroCategories(h:LongArray,c:LongArray){
+        label("Categorii exacte · model / control",14,muted,true)
+        for(i in EuroCore.categories.indices.reversed())if(EuroCore.categories[i] in EuroCore.eligible||h[i]>0L||c[i]>0L)label("${EuroCore.categories[i]} · ${h[i]} / ${c[i]}${if(EuroCore.categories[i] in EuroCore.eligible)" · eligibil" else ""}",13,if(h[i]>0L&&EuroCore.categories[i] in EuroCore.eligible)positive else muted)
+    }
+    private fun euroPerformance(a:Map<Pair<String,String>,Pair<LongArray,LongArray>>){
+        screen("EuroJackpot · performanță","euroPerformance")
+        label("Doar configurațiile REF · rezultate retrospective. Procentele sunt frecvențe observate, nu probabilități viitoare.",13,muted)
+        if(a.isEmpty()){label("Nu există runde evaluate.");return}
+        val h=LongArray(18);val c=LongArray(18)
+        for((k,v) in a)if(k.second=="REF")for(i in h.indices){h[i]+=v.first[i];c[i]+=v.second[i]}
+        label("Global · 4 modele REF",18,positive,true);euroRate("Model",h,positive);euroRate("Control",c,cold);euroCategories(h,c)
+        button("Compară cele patru modele"){euroComparison(a)}
+    }
+    private fun euroComparison(a:Map<Pair<String,String>,Pair<LongArray,LongArray>>){
+        screen("EuroJackpot · comparație modele","euroComparison")
+        label("Aceleași runde, configurațiile REF. Selecțiile modelelor se pot suprapune; nu sunt probe independente.",13,muted)
+        if(a.isEmpty()){label("Nu există runde evaluate.");return}
+        for((i,w) in EuroCore.windows.withIndex()){
+            val model="EJ-0${i+1}";val v=a[model to "REF"]?:continue
+            label("$model · ${w.joinToString("+")}",17,positive,true);euroRate("Model",v.first,positive);euroRate("Control",v.second,cold)
+            button("Categorii · $model"){screen("EuroJackpot · $model","euroComparisonDetail");button("Înapoi la comparație"){euroComparison(a)};euroCategories(v.first,v.second)}
+        }
+        button("Observer · toate cele 52 de configurații"){euroObserver(0)}
     }
     private fun euroManual(){screen("EuroJackpot · extragere verificată","euroManual");val date=field("Data (AAAA-LL-ZZ)",EuroCore.next(store.euro.archive().last().date).toString());val main=field("5 numere principale (separate prin spații)","");val extra=field("2 Eurozahlen (separate prin spații)","");button("Validează și salvează"){val d=EuroDraw(LocalDate.parse(date.text.toString().trim()),main.text.toString().trim().split(Regex("\\s+")).map{it.toInt()}.sorted(),extra.text.toString().trim().split(Regex("\\s+")).map{it.toInt()}.sorted());task("Evaluare retrospectivă EuroJackpot",{store.euro.merge(listOf(d))}){r->euroHome();message(r)}};button("Înapoi"){euroHome()}}
-    private fun euroAnalysis(rows:List<EuroDraw>){screen("EuroJackpot · ranguri","euroAnalysis");button("Înapoi"){euroHome()};for((i,ws) in EuroCore.windows.withIndex())button("EJ-0${i+1} · ${ws.joinToString("+")}"){screen("EuroJackpot · ${ws.joinToString("+")}","euroRanks");button("Înapoi la ferestre"){euroAnalysis(rows)};for(e in listOf(false,true)){label(if(e)"Eurozahlen · 12" else "Principale · 50",17,positive,true);for(a in EuroCore.analyze(rows,ws,e).sortedWith(compareBy<EuroInfo>{it.rank}.thenBy{it.n}))label("${a.n} (${EuroCore.zone(a.zone)}) · rang ${a.rank} · F50 ${a.f50} · ferestre ${a.freq.joinToString("/")}",14,when(a.zone){0->hot;1->warm;else->cold})}}}
+    private fun euroAnalysis(rows:List<EuroDraw>,extra:Boolean){
+        val group=if(extra)"Eurozahlen · 12" else "Principale · 50"
+        screen("EuroJackpot · $group","euroAnalysis")
+        for((i,ws) in EuroCore.windows.withIndex())button("EJ-0${i+1} · ${ws.joinToString("+")}"){
+            screen("$group · ${ws.joinToString("+")}","euroRanks");button("Înapoi la ferestre"){euroAnalysis(rows,extra)}
+            label("F = fierbinte",12,hot,true);label("C = cald",12,warm,true);label("R = rece",12,cold,true)
+            for(a in EuroCore.analyze(rows,ws,extra).sortedWith(compareBy<EuroInfo>{it.rank}.thenBy{it.n}))label("${a.n} (${EuroCore.zone(a.zone)}) · rang ${a.rank} · F50 ${a.f50} · ferestre ${a.freq.joinToString("/")}",14,when(a.zone){0->hot;1->warm;else->cold})
+        }
+    }
     private fun euroObserver(offset:Int){screen("Observer · EuroJackpot","euroObserver");button("Înapoi la EuroJackpot"){euroHome()};val total=store.euro.count();label("$total runde · retrospective",16,positive,true);button("Statistici cumulative"){task("Totaluri EuroJackpot",{store.euro.totals()}){a->euroTotals(a)}};for(date in store.euro.page(offset))button("$date · 52 configurații"){euroRound(store.euro.detail(date),offset)};if(offset>0)button("Pagina precedentă"){euroObserver((offset-25).coerceAtLeast(0))};if(offset+25<total)button("Pagina următoare"){euroObserver(offset+25)};if(total==0)label("Prima înregistrare apare la următoarea extragere importată. Baza inițială nu este prezentată ca un test prospectiv.",14,muted)}
-    private fun euroRound(r:JSONObject,offset:Int){screen("Observer EJ · ${r.getString("date")}","euroRound");button("Înapoi la istoric"){euroObserver(offset)};label("RETROSPECTIV · ${r.getString("actual")}",15,positive,true);for(m in objects(r.getJSONArray("models"))){button("${m.getString("id")} · ${ints(m.getJSONArray("windows")).joinToString("+")}"){screen("Observer EJ · ${m.getString("id")}","euroModel");button("Înapoi la rundă"){euroRound(r,offset)};for(t in objects(m.getJSONArray("trials"))){val h=ints(t.getJSONArray("hits"));val c=ints(t.getJSONArray("control"));val eligible=EuroCore.categories.indices.filter{EuroCore.categories[it] in EuroCore.eligible};button("${t.getString("id")} · eligibile ${eligible.sumOf{h[it]}}/10 · control ${eligible.sumOf{c[it]}}/10"){screen("Observer EJ · ${t.getString("id")}","euroTrial");button("Înapoi la rundă"){euroRound(r,offset)};label(EuroCore.categories.indices.joinToString(" · "){"${EuroCore.categories[it]}=${h[it]}/${c[it]}"},14);label("Selecții experimentale istorice",15,positive,true);for(x in ObserverLedger.texts(t.getJSONArray("evidence")))label(x,13);label("Control aleatoriu",15,positive,true);for(x in ObserverLedger.texts(t.getJSONArray("controls")))label(x,13)}}}}}
-    private fun euroTotals(a:Map<Pair<String,String>,Pair<LongArray,LongArray>>){screen("Observer EJ · cumulativ","euroTotals");button("Înapoi"){euroObserver(0)};if(a.isEmpty())label("Nu există evaluări încă",14,muted);val eligible=EuroCore.categories.indices.filter{EuroCore.categories[it] in EuroCore.eligible};for((k,v) in a){val (h,c)=v;label("${k.first} · ${k.second} · eligibile ${eligible.sumOf{h[it]}}/${h.sum()} · control ${eligible.sumOf{c[it]}}/${c.sum()}",15,positive,true);label(EuroCore.categories.indices.joinToString(" · "){"${EuroCore.categories[it]}=${h[it]}/${c[it]}"},12,muted)}}
-    private fun home(){screen("NeuroProbability · V7.0","home");label("LABORATOR STATISTIC · TESTARE VIRTUALĂ",12,muted,true);button("EuroJackpot · 5/50 + 2/12"){euroHome()};label("LOTTO 6aus49",18,positive,true);val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label(store.status(),12,muted);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
-    private fun <T> task(title:String,work:()->T,done:(T)->Unit){if(busy)return;busy=true;screen(title,"busy");label("Calcul / actualizare în curs…",16,muted);worker.execute{try{val r=work();runOnUiThread{if(!isDestroyed){busy=false;try{done(r)}catch(e:Exception){home();message(e.message?:"Eroare")}}}}catch(e:Exception){runOnUiThread{if(!isDestroyed){busy=false;home();message(e.message?:"Eroare")}}}}}
+    private fun euroRound(r:JSONObject,offset:Int){
+        screen("Observer EJ · ${r.getString("date")}","euroRound")
+        button("Înapoi la istoric"){euroObserver(offset)}
+        val actual=EuroCore.parse(r.getString("actual")).single()
+        label("RETROSPECTIV · ${actual.main.joinToString(" ")} + ${actual.extra.joinToString(" ")}",15,positive,true)
+        label("4 modele × 13 configurații · alege modelul",13,muted)
+        for(m in objects(r.getJSONArray("models")))button("${m.getString("id")} · ${ints(m.getJSONArray("windows")).joinToString("+")}"){euroObserverModel(r,m,offset)}
+    }
+    private fun euroObserverModel(r:JSONObject,m:JSONObject,offset:Int){
+        screen("Observer EJ · ${m.getString("id")}","euroModel")
+        button("Înapoi la rundă"){euroRound(r,offset)}
+        val d=EuroCore.parse(r.getString("actual")).single()
+        val mainZones=objects(m.getJSONArray("main")).associate{it.getInt("n") to it.getInt("zone")}
+        val extraZones=objects(m.getJSONArray("extra")).associate{it.getInt("n") to it.getInt("zone")}
+        label("Rezultat · F/C/R din baza anterioară",14,positive,true);drawTiles(d.main,mainZones);drawTiles(d.extra,extraZones)
+        for(t in objects(m.getJSONArray("trials"))){
+            val h=ints(t.getJSONArray("hits")).map{it.toLong()}.toLongArray();val c=ints(t.getJSONArray("control")).map{it.toLong()}.toLongArray()
+            button("${t.getString("id")} · ${euroEligible(h)}/10 · control ${euroEligible(c)}/10"){euroObserverTrial(r,m,t,offset)}
+        }
+    }
+    private fun euroObserverTrial(r:JSONObject,m:JSONObject,t:JSONObject,offset:Int){
+        screen("Observer EJ · ${t.getString("id")}","euroTrial")
+        button("Înapoi la model"){euroObserverModel(r,m,offset)}
+        label("${r.getString("date")} · ${m.getString("id")} · retrospectiv",14,muted)
+        val h=ints(t.getJSONArray("hits")).map{it.toLong()}.toLongArray();val c=ints(t.getJSONArray("control")).map{it.toLong()}.toLongArray()
+        euroRate("Model",h,positive);euroRate("Control",c,cold);euroCategories(h,c)
+        label("Selecții experimentale istorice",15,positive,true);for(x in ObserverLedger.texts(t.getJSONArray("evidence")))label(x,13)
+        label("Control aleatoriu",15,cold,true);for(x in ObserverLedger.texts(t.getJSONArray("controls")))label(x,13)
+    }
+    private fun euroTotals(a:Map<Pair<String,String>,Pair<LongArray,LongArray>>){
+        screen("Observer EJ · cumulativ","euroTotals");button("Înapoi la istoric"){euroObserver(0)}
+        if(a.isEmpty()){label("Nu există evaluări încă",14,muted);return}
+        label("Alege modelul · 13 configurații / model",14,muted)
+        for((i,w) in EuroCore.windows.withIndex()){
+            val model="EJ-0${i+1}"
+            button("$model · ${w.joinToString("+")}"){euroTotalsModel(a,model)}
+        }
+    }
+    private fun euroTotalsModel(a:Map<Pair<String,String>,Pair<LongArray,LongArray>>,model:String){
+        screen("Observer EJ · $model","euroTotalsModel");button("Înapoi la modele"){euroTotals(a)}
+        for((id,_) in EuroCore.variants){
+            val v=a[model to id]?:continue
+            label(id,16,positive,true);euroRate("Model",v.first,positive);euroRate("Control",v.second,cold)
+            button("Categorii · $id"){screen("Observer EJ · $model · $id","euroTotalsTrial");button("Înapoi la configurații"){euroTotalsModel(a,model)};euroCategories(v.first,v.second)}
+        }
+    }
+    private fun home(){
+        screen("NeuroProbability DE · V7.0.1","home")
+        label("ALEGE JOCUL",14,muted,true)
+        button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
+        button("EuroJackpot · 5/50 + 2/12"){euroHome()}
+        label("KENO · modul încă neimplementat",14,muted)
+        label("DATE ȘI SIGURANȚĂ",14,muted,true)
+        button("Backup / Restore comun"){backup()}
+        label("Fiecare joc are propriul CSV, propriile statistici și propriul Observer. Testare virtuală.",13,muted)
+    }
+    private fun lottoHome(){screen("LOTTO 6aus49","lottoHome");val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label("TESTARE ȘI ANALIZĂ",13,muted,true);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};label("REZULTATE ȘI STATISTICI",13,muted,true);button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true);button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Ultima actualizare · detalii"){screen("LOTTO · ultima actualizare","lottoSyncStatus");label(store.status(),14)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true);button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
+    private fun <T> task(title:String,work:()->T,done:(T)->Unit){if(busy)return;busy=true;screen(title,"busy");label("Calcul / actualizare în curs…",16,muted);worker.execute{try{val r=work();runOnUiThread{if(!isDestroyed){busy=false;try{done(r)}catch(e:Exception){returnToSection();message(e.message?:"Eroare")}}}}catch(e:Exception){runOnUiThread{if(!isDestroyed){busy=false;returnToSection();message(e.message?:"Eroare")}}}}}
     private fun generate(cs:List<Config>){
         if(busy)return
         busy=true;screen("Generare live · NP-RANK-05","busy")
@@ -104,7 +265,7 @@ class MainActivity:Activity(){
             }catch(e:Exception){runOnUiThread{if(!isDestroyed){busy=false;screen("Generare întreruptă","generationError");summaries.forEach{label(it,13,positive)};label(e.message?:"Eroare",15,hot);button("Pronosticuri salvate"){activeForecasts()}}}}
         }
     }
-    private fun sync(automatic:Boolean){if(automatic||busy)return;task("Actualizare online",{store.online()}){r->if(store.forecasts().isNotEmpty())activeForecasts() else home();message(r.message)}}
+    private fun sync(automatic:Boolean){if(automatic||busy)return;task("Actualizare online",{store.online()}){r->if(store.forecasts().isNotEmpty())activeForecasts() else lottoHome();message(r.message)}}
     private fun analysis(){val c=store.getConfig(store.activeModel());val rows=store.archive();val a=RankEngine.analyze(rows,c);screen("Frecvențe și clasament","analysis");label("${rows.first().date} – ${rows.last().date} · ${rows.size}/50\n${modelLabel(c)}",14,muted);button("Schimbă modelul"){modelPicker("Alege configurația"){store.setActive(it);analysis()}};numberTable(a,c.windows)}
     private fun numberTable(a:List<NumberInfo>,ws:List<Int>){label("FIERBINȚI 1–16",14,hot,true);label("CALDE 17–33",14,warm,true);label("RECI 34–49",14,cold,true);label("↑ urcare / ↓ coborâre / = stabil; Δ1 și Δ5 = deplasare în rang; F50 = apariții în 50; scorul nu este o probabilitate.",12,muted);label("Ferestre: ${ws.joinToString(" / ")}",13,muted)
         for(z in 0..2){label(listOf("Fierbinți","Calde","Reci")[z],18,listOf(hot,warm,cold)[z],true);for(n in a.filter{it.zone==z}.sortedWith(compareBy<NumberInfo>{it.rank}.thenBy{it.number})){val arrow=if(n.velocity>.5)"↑" else if(n.velocity<-.5)"↓" else "=";val row=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(panel);setPadding(dp(10),dp(7),dp(10),dp(7))};row.addView(TextView(this).apply{text="%02d    %s    Rang %.1f    Scor %+.2f".format(Locale.US,n.number,arrow,n.rank,n.score);textSize=16f;setTextColor(listOf(hot,warm,cold)[z]);setTypeface(null,Typeface.BOLD)});row.addView(TextView(this).apply{text="F ${n.frequency.joinToString(" / ")}    F50 ${n.frequency50}    Δ1 %+.1f    Δ5 %+.1f".format(Locale.US,n.velocity,n.trajectory);textSize=13f;setTextColor(fg)});root.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(4)})}}
@@ -143,7 +304,7 @@ class MainActivity:Activity(){
             if(zones.isEmpty())label("Categorie istorică indisponibilă",12,muted)else zoneSummary(zoneCounts(balls,zones))
         }
     }
-    private fun manual(){screen("Adaugă extragere","manual");val date=field("Data (AAAA-LL-ZZ)",DrawArchive.next(store.archive().last().date).toString());val nums=field("Cele 6 numere (spațiu sau virgulă)","");val sz=field("Superzahl (opțional, 0–9)","");button("Verifică și salvează"){val d=Draw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted(),sz.text.toString().trim().takeIf{it.isNotBlank()}?.toInt());require(d.date>=LocalDate.of(2023,1,18));val active=store.archive();val pending=store.forecasts().any{it.getString("target")==d.date.toString()&&(!it.has("result")||(it.has("sz")&&szActual(it.optJSONObject("result"))==null))};require(d.date.dayOfWeek in listOf(java.time.DayOfWeek.WEDNESDAY,java.time.DayOfWeek.SATURDAY)){"Data trebuie să fie miercuri sau sâmbătă"};require(d.date==DrawArchive.next(active.last().date)||d.date in active.first().date..active.last().date||pending){"Adaugă întâi extragerile lipsă, în ordine."};val r=store.merge(listOf(d));home();message(r.message)}}
+    private fun manual(){screen("Adaugă extragere","manual");val date=field("Data (AAAA-LL-ZZ)",DrawArchive.next(store.archive().last().date).toString());val nums=field("Cele 6 numere (spațiu sau virgulă)","");val sz=field("Superzahl (opțional, 0–9)","");button("Verifică și salvează"){val d=Draw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted(),sz.text.toString().trim().takeIf{it.isNotBlank()}?.toInt());require(d.date>=LocalDate.of(2023,1,18));val active=store.archive();val pending=store.forecasts().any{it.getString("target")==d.date.toString()&&(!it.has("result")||(it.has("sz")&&szActual(it.optJSONObject("result"))==null))};require(d.date.dayOfWeek in listOf(java.time.DayOfWeek.WEDNESDAY,java.time.DayOfWeek.SATURDAY)){"Data trebuie să fie miercuri sau sâmbătă"};require(d.date==DrawArchive.next(active.last().date)||d.date in active.first().date..active.last().date||pending){"Adaugă întâi extragerile lipsă, în ordine."};val r=store.merge(listOf(d));lottoHome();message(r.message)}}
     private fun results(){screen("Rapoarte datate","results");val a=store.forecasts().sortedWith(compareByDescending<JSONObject>{it.getString("target")}.thenBy{it.getString("variant")});label("${a.size} pronosticuri salvate · fiecare cu configurația și analiza proprie. Istoricul nu este citit de motor.",14,muted);if(a.isEmpty())label("Nu există încă pronosticuri.");for(f in a){val r=f.optJSONObject("result");val hist=r?.let{ints(it.getJSONArray("hist"))};val state=if(hist!=null)"0:${hist[0]} · 1:${hist[1]} · 2:${hist[2]} · 3:${hist[3]} · 4:${hist[4]} · 5:${hist[5]} · 6:${hist[6]}" else if(LocalDate.parse(f.getString("target")).isBefore(store.archive().last().date))"Rezultat lipsă – import necesar" else "Așteaptă extragerea";button("${f.getString("target")} · ${f.getString("variant")}${if(isProspective(f))"" else " · retrospectiv"}\n$state"){detail(f)}}}
     private fun zoneColor(z:Int)=when(z){0->hot;1->warm;2->cold;else->muted}
     private fun zoneLegend(){
@@ -279,11 +440,11 @@ class MainActivity:Activity(){
         };label("Controlul SZ folosește aceleași șase numere și aceeași limită de repetare. Rezultatele modelelor sunt corelate.",12,muted)
     }
     private fun settings(){screen("Setări algoritm","settings");val c=store.getConfig(store.activeModel());label(modelLabel(c),15,positive,true);button("Selectează modelul"){modelPicker("Model activ"){store.setActive(it);settings()}};val wins=field("Ferestre (5–50; max. 3, separate cu virgulă)",c.windows.joinToString(","));val n=field("Număr pronosticuri virtuale (1–100)",c.count.toString());val p=field("Candidați (max. 50.000)",c.candidates.toString());val ov=field("Suprapunere maximă (0–5)",c.overlap.toString());label("Multiplicatori ai formulei NP-RANK-05 (0–5; 1 = original)",14,muted);val weights=listOf("Mișcare imediată","Traiectorie 5 runde","Consens ferestre","Persistență fierbinte (+0,06)","Stabilitate zonă","Ascensiune rece").mapIndexed{i,s->field(s,c.weights[i].toString())};button("Salvează configurația experimentală"){val a=Config(c.model,wins.text.toString().split(Regex("[,; +]+")).map{it.trim().toInt()},n.text.toString().toInt(),p.text.toString().toInt(),ov.text.toString().toInt(),weights.map{it.text.toString().replace(',','.').toDouble()});store.setConfig(a);settings()};button("Restabilește presetul original ${c.model}"){store.setConfig(Config.presets.first{it.model==c.model});settings()};button("Restabilește toate cele patru preseturi"){Config.presets.forEach(store::setConfig);settings()};label("Superzahl · setare independentă",17,positive,true);val cap=field("Max. repetări SZ cerute per model (1–100)",store.szCap().toString());button("Salvează limita SZ"){store.setSzCap(cap.text.toString().trim().toInt());settings()};label("Implicit 3 pentru 10 combinații. Limita efectivă este ajustată doar dacă este necesar pentru numărul de combinații și minimum două cifre distincte (când sunt cel puțin două combinații). Nu schimbă rapoartele deja salvate.",12,muted);label("Actualizare manuală: numai când apeși butonul Actualizare. Nicio sincronizare automată la pornire sau generare.",14,muted);label("Modificările generează o variantă distinctă. Istoricul standard rămâne intact. Baza este fixă la 50, fără setare de extindere.",12,muted)}
-    private fun backup(){screen("Backup / Restore / Export","backup");button("Export backup JSON"){task("Pregătire backup",{store.export()}){r->backup();save("NeuroProbability-V7-backup.json","application/json",r)}};button("Restore backup JSON"){pick(103)};button("Export CSV activ"){save("NeuroProbability-active50.csv","text/csv",DrawArchive.csv(store.archive()))};label("Backup-ul V7 include Lotto 6aus49 și EuroJackpot cu istoricul Observer separat. Backup-urile V6 rămân compatibile. Fiecare bază activă păstrează 50 de extrageri.",13,muted)}
+    private fun backup(){screen("Backup / Restore / Export","backup");button("Export backup JSON"){task("Pregătire backup",{store.export()}){r->backup();save("NeuroProbability-V7-backup.json","application/json",r)}};button("Restore backup JSON"){pick(103)};button("Export CSV LOTTO"){save("NeuroProbability-active50.csv","text/csv",DrawArchive.csv(store.archive()))};button("Export CSV EuroJackpot"){save("EuroJackpot-active50.csv","text/csv",EuroCore.csv(store.euro.archive()))};label("Backup-ul V7 include Lotto 6aus49 și EuroJackpot cu istoricul Observer separat. Backup-urile V6 rămân compatibile. Fiecare bază activă păstrează 50 de extrageri.",13,muted)}
     private fun pick(code:Int){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="*/*"},code)}
     private fun save(name:String,mime:String,text:String){pendingExport=text.toByteArray(Charsets.UTF_8);startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type=mime;putExtra(Intent.EXTRA_TITLE,name)},102)}
-    @Deprecated("Legacy document picker") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK)return;val uri=data?.data?:return;try{if(requestCode==102){val b=pendingExport?:error("Export indisponibil; reîncearcă");contentResolver.openOutputStream(uri,"w")?.use{it.write(b)}?:error("Fișier indisponibil");pendingExport=null;message("Export salvat");return};val text=contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("Fișier indisponibil");if(requestCode==101){val rows=DrawArchive.parse(text.lineSequence());require(rows.isNotEmpty());val r=store.merge(rows);home();message(r.message)}else if(requestCode==104){task("Import EuroJackpot",{store.euro.merge(EuroCore.parse(text))}){r->euroHome();message(r)}}else if(requestCode==103){AlertDialog.Builder(this).setMessage("Combină backup-ul cu datele existente?").setNegativeButton("Anulează",null).setPositiveButton("Restore"){_,_->task("Restaurare backup",{store.restore(text)}){r->SyncJob.schedule(this,false);home();message(r.message)}}.show()}}catch(e:Exception){message(e.message?:"Eroare fișier")}}
-    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(busy)return;if(page=="home")super.onBackPressed()else home()}
+    @Deprecated("Legacy document picker") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK)return;val uri=data?.data?:return;try{if(requestCode==102){val b=pendingExport?:error("Export indisponibil; reîncearcă");contentResolver.openOutputStream(uri,"w")?.use{it.write(b)}?:error("Fișier indisponibil");pendingExport=null;message("Export salvat");return};val text=contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("Fișier indisponibil");if(requestCode==101){val rows=DrawArchive.parse(text.lineSequence());require(rows.isNotEmpty());val r=store.merge(rows);lottoHome();message(r.message)}else if(requestCode==104){task("Import EuroJackpot",{store.euro.merge(EuroCore.parse(text))}){r->euroHome();message(r)}}else if(requestCode==103){AlertDialog.Builder(this).setMessage("Combină backup-ul cu datele existente?").setNegativeButton("Anulează",null).setPositiveButton("Restore"){_,_->task("Restaurare backup",{store.restore(text)}){r->SyncJob.schedule(this,false);home();message(r.message)}}.show()}}catch(e:Exception){message(e.message?:"Eroare fișier")}}
+    @Deprecated("Legacy back navigation") override fun onBackPressed(){if(busy)return;when(page){"home"->super.onBackPressed();"lottoHome","euroHome","backup"->home();else->returnToSection()}}
     private fun observer(offset:Int=0){
         screen("Observer · baza de evaluare","observer");val p=store.observerPage(offset)
         label("Protocol fix OBS-01 · 50 extrageri anterioare · 4 modele × 13 configurații. Evaluare retrospectivă, fără schimbarea setărilor.",13,muted)
