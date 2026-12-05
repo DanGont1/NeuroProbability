@@ -1,0 +1,34 @@
+name: DE certificate fingerprint
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fingerprint:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Public certificate SHA-256 only
+        shell: bash
+        env:
+          NP_KEYSTORE_BASE64: ${{ secrets.NP_KEYSTORE_BASE64 }}
+          NP_STORE_PASSWORD: ${{ secrets.NP_STORE_PASSWORD }}
+          NP_KEY_ALIAS: ${{ secrets.NP_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${NP_KEYSTORE_BASE64:?Missing NP_KEYSTORE_BASE64}"
+          : "${NP_STORE_PASSWORD:?Missing NP_STORE_PASSWORD}"
+          : "${NP_KEY_ALIAS:?Missing NP_KEY_ALIAS}"
+          umask 077
+          tmp=$(mktemp -d "$RUNNER_TEMP/np-cert.XXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          printf '%s' "$NP_KEYSTORE_BASE64" | base64 --decode > "$tmp/key.p12"
+          keytool -exportcert -keystore "$tmp/key.p12" -alias "$NP_KEY_ALIAS" -storepass:env NP_STORE_PASSWORD -file "$tmp/cert.der" >/dev/null
+          fingerprint=$(sha256sum "$tmp/cert.der" | awk '{print $1}')
+          [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]]
+          printf 'NP_CERT_SHA256=%s\n' "$fingerprint"

@@ -14,7 +14,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Test Kotlin Statistical V6 engine
+      - name: Test Kotlin DE
         run: |
           set -euo pipefail
           if ! command -v kotlinc >/dev/null; then
@@ -31,6 +31,17 @@ jobs:
           gradle-version: '8.9'
       - name: Compile unsigned release
         run: gradle :app:assembleRelease
+      - name: Prepare Android signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/zipalign" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+          test -x "$tools/apksigner" || { echo 'apksigner missing'; exit 1; }
+          test -x "$tools/zipalign" || { echo 'zipalign missing'; exit 1; }
+          "$tools/apksigner" version
       - name: Sign and verify APK
         shell: bash
         env:
@@ -41,29 +52,43 @@ jobs:
           NP_CERT_SHA256: ${{ vars.NP_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          stage=initialization
+          trap 'echo "::error::Signing failed at stage: $stage (line $LINENO)"' ERR
           : "${NP_KEYSTORE_BASE64:?Missing NP_KEYSTORE_BASE64}"
           : "${NP_STORE_PASSWORD:?Missing NP_STORE_PASSWORD}"
           : "${NP_KEY_ALIAS:?Missing NP_KEY_ALIAS}"
           : "${NP_KEY_PASSWORD:?Missing NP_KEY_PASSWORD}"
+          expected=$(printf '%s' "$NP_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo 'Invalid or missing NP_CERT_SHA256'; exit 1; }
           umask 077
-          keyfile=$(mktemp "$RUNNER_TEMP/np-key.XXXXXX")
-          aligned=$(mktemp "$RUNNER_TEMP/np-aligned.XXXXXX")
-          trap 'rm -f "$keyfile" "$aligned"' EXIT
-          printf '%s' "$NP_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
-          test -x "$tools/apksigner"
-          test -x "$tools/zipalign"
+          tmp=$(mktemp -d "$RUNNER_TEMP/np-sign.XXXXXX")
+          trap 'rm -rf -- "$tmp"' EXIT
+          stage=decode-keystore
+          echo '1/5 Decode keystore locally on runner'
+          printf '%s' "$NP_KEYSTORE_BASE64" | base64 --decode > "$tmp/key.p12"
+          stage=check-certificate
+          echo '2/5 Verify original certificate fingerprint'
+          keytool -exportcert -keystore "$tmp/key.p12" -alias "$NP_KEY_ALIAS" -storepass:env NP_STORE_PASSWORD -file "$tmp/cert.der" >/dev/null
+          key_hash=$(sha256sum "$tmp/cert.der" | awk '{print $1}')
+          [[ "$key_hash" == "$expected" ]] || { echo 'Keystore certificate does not match NP_CERT_SHA256; stopped'; exit 1; }
+          stage=align-apk
+          echo '3/5 Align unsigned APK'
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
-          test -f "$apk"
+          test -f "$apk" || { echo 'Unsigned APK missing'; exit 1; }
           mkdir -p signed-output
-          "$tools/zipalign" -f -p 4 "$apk" "$aligned"
-          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "$NP_KEY_ALIAS" --ks-pass env:NP_STORE_PASSWORD --key-pass env:NP_KEY_PASSWORD --out signed-output/NeuroProbability-release.apk "$aligned"
+          "$tools/zipalign" -f -P 16 4 "$apk" "$tmp/aligned.apk"
+          stage=sign-apk
+          echo '4/5 Sign APK using existing key'
+          "$tools/apksigner" sign --ks "$tmp/key.p12" --ks-key-alias "$NP_KEY_ALIAS" --ks-pass env:NP_STORE_PASSWORD --key-pass env:NP_KEY_PASSWORD --out signed-output/NeuroProbability-release.apk "$tmp/aligned.apk"
+          stage=verify-apk
+          echo '5/5 Verify APK and certificate'
           "$tools/apksigner" verify --verbose --print-certs signed-output/NeuroProbability-release.apk > signed-output/CERTIFICAT.txt
-          actual=$(sed -n "s/^Signer #1 certificate SHA-256 digest: //p" signed-output/CERTIFICAT.txt | head -n 1 | tr '[:upper:]' '[:lower:]')
-          expected=$(printf '%s' "$NP_CERT_SHA256" | tr -d ":[:space:]" | tr '[:upper:]' '[:lower:]')
-          test -n "$actual"
-          if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then echo "Certificate mismatch or missing NP_CERT_SHA256 repository variable" >&2; exit 1; fi
+          actual=$(awk -F': *' '/^[[:space:]]*Signer #1 certificate SHA-256 digest:/ {print $2; exit}' signed-output/CERTIFICAT.txt | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$actual" == "$expected" ]] || { echo 'APK certificate mismatch or fingerprint not found; stopped'; exit 1; }
+          "$tools/zipalign" -c -P 16 4 signed-output/NeuroProbability-release.apk
           (cd signed-output && sha256sum NeuroProbability-release.apk > SHA256SUMS.txt)
+          echo 'Signature and certificate verified successfully.'
       - uses: actions/upload-artifact@v4
         with:
           name: NeuroProbability-signed-release
