@@ -35,9 +35,14 @@ internal class UiAudio(context:Context){
             val pcm=UiCuePcm.samples(key)
             val a=AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).setAudioFormat(AudioFormat.Builder().setSampleRate(UiCuePcm.RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()).setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size*2).build()
             track=a
-            check(a.state==AudioTrack.STATE_INITIALIZED){"AudioTrack neinițializat"}
-            check(a.write(pcm,0,pcm.size)==pcm.size){"Transfer audio incomplet"}
-            a.setVolume(0.65f);a.play()
+            // MODE_STATIC starts in STATE_NO_STATIC_DATA until the first successful write.
+            check(a.state==AudioTrack.STATE_NO_STATIC_DATA || a.state==AudioTrack.STATE_INITIALIZED){"AudioTrack neinițializat (stare ${a.state})"}
+            val written=a.write(pcm,0,pcm.size)
+            check(written==pcm.size){"Transfer audio incomplet ($written/${pcm.size})"}
+            check(a.state==AudioTrack.STATE_INITIALIZED){"AudioTrack neinițializat după transfer (stare ${a.state})"}
+            check(a.setVolume(0.65f)==AudioTrack.SUCCESS){"Volum AudioTrack indisponibil"}
+            a.play()
+            check(a.playState==AudioTrack.PLAYSTATE_PLAYING){"AudioTrack nu a pornit"}
             handler.postDelayed({if(track===a)close()},pcm.size*1000L/UiCuePcm.RATE+150L)
             "Semnal audio trimis către ieșirea multimedia. "+status()
         }catch(e:Exception){close();"Eroare audio: ${e.message?:e.javaClass.simpleName}"}

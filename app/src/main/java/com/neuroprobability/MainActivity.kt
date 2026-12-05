@@ -357,7 +357,7 @@ class MainActivity:Activity(){
     private fun kenoManual(){screen("KENO · extragere verificată","kenoManual");val date=field("Data AAAA-LL-ZZ",KenoCore.next(store.keno.archive().last().date).toString());val nums=field("20 numere separate prin spații","");button("Validează și salvează"){val d=KenoDraw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted());task("Evaluare KENO",{store.keno.merge(listOf(d))}){r->kenoActive();message(r)}}}
 
     private fun home(){
-        screen("NeuroProbability DE · V7.4.1","home")
+        screen("NeuroProbability DE · V7.4.2","home")
         label("ALEGE JOCUL",14,muted,true)
         button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
         button("EuroJackpot · 5/50 + 2/12"){euroHome()}
