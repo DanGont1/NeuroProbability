@@ -10,12 +10,11 @@ internal object ObserverLedger {
     private fun book(root:JSONObject)=root.optJSONObject(KEY)?:JSONObject().also{root.put(KEY,it)}
     fun records(root:JSONObject,game:String):List<JSONObject>{val b=root.optJSONObject(KEY)?:return emptyList();return b.keys().asSequence().mapNotNull{b.optJSONObject(it)}.filter{it.optString("game")==game}.sortedByDescending{it.getString("round")}.toList()}
     private fun id(game:String,round:String)="$game|$round"
-    private fun write(root:JSONObject,game:String,round:String,first:String,last:String,csv:String,cats:List<String>,actual:String,work:()->List<ObserverModel>){
-        val b=book(root);val key=id(game,round);if(b.has(key))return
+    private fun buildRecord(game:String,round:String,first:String,last:String,csv:String,cats:List<String>,actual:String,work:()->List<ObserverModel>):JSONObject{
         val r=JSONObject().put("version",ObserverDesign.VERSION).put("game",game).put("round",round).put("baseFirst",first).put("baseLast",last).put("baseHash",hash(csv)).put("baseCsv",csv).put("recorded",Instant.now().toString()).put("mode","RETROSPECTIV · protocol fix").put("actual",actual).put("categories",JSONArray(cats)).put("count",10).put("candidates",2500).put("overlap",3)
         try{val m=work();require(m.size==4);r.put("models",JSONArray(m.map{model->JSONObject().put("model",model.model).put("windows",JSONArray(model.windows)).put("observed",JSONArray(model.observed)).put("structure",model.structure).put("analysis",JSONArray(model.analysis)).put("trials",JSONArray(model.trials.map{t->JSONObject().put("id",t.id).put("weights",JSONArray(t.weights)).put("hits",JSONArray(t.hits)).put("control",JSONArray(t.control)).put("evidence",JSONArray(t.evidence)).put("complete",t.complete)}))}))}
         catch(e:Exception){r.put("error",e.message?:"Evaluare indisponibilă")}
-        b.put(key,r)
+        return r
     }
     fun models(r:JSONObject):List<JSONObject> = r.optJSONArray("models")?.let{List(it.length()){i->it.getJSONObject(i)}}?:emptyList()
     fun trials(m:JSONObject):List<JSONObject>{val a=m.getJSONArray("trials");return List(a.length()){a.getJSONObject(it)}}
@@ -40,11 +39,12 @@ internal object ObserverLedger {
 
     private fun expectedCategories(game:String)=ObserverCore.categories
     private fun validateBase(game:String,r:JSONObject){val a=DrawArchive.parse(r.getString("baseCsv").lineSequence());require(a.size==50&&a.first().date.toString()==r.getString("baseFirst")&&a.last().date.toString()==r.getString("baseLast"));java.time.LocalDate.parse(r.getString("round"))}
-    fun capture(root:JSONObject,old:List<Draw>,incoming:List<Draw>):Int{
+    fun capture(root:JSONObject,old:List<Draw>,incoming:List<Draw>):Int= captureTo(old,incoming,{g,d->book(root).has(id(g,d))},{r->book(root).put(id(r.getString("game"),r.getString("round")),r)})
+    fun captureTo(old:List<Draw>,incoming:List<Draw>,exists:(String,String)->Boolean,save:(JSONObject)->Unit):Int{
         val byDate=incoming.groupBy{it.date}
         var rolling=old.sortedBy{it.date}.map{d->(byDate[d.date]?:emptyList()).fold(d){a,b->DrawArchive.combine(a,b)}};require(rolling.size==50);var n=0
         val future=incoming.filter{it.date>rolling.last().date}.groupBy{it.date}.toSortedMap().values.map{group->group.fold(null as Draw?){a,b->DrawArchive.combine(a,b)}!!}
-        for(d in future){val key=d.date.toString();val existed=book(root).has(id("DE",key));write(root,"DE",key,rolling.first().date.toString(),rolling.last().date.toString(),DrawArchive.csv(rolling),ObserverCore.categories,d.balls.joinToString(" ")+" · SZ ${d.sz?:"?"}"){ObserverCore.evaluate(rolling,d)};if(!existed)n++;rolling=DrawArchive.merge(rolling,listOf(d))}
+        for(d in future){val key=d.date.toString();if(!exists("DE",key)){val record=buildRecord("DE",key,rolling.first().date.toString(),rolling.last().date.toString(),DrawArchive.csv(rolling),ObserverCore.categories,d.balls.joinToString(" ")+" · SZ ${d.sz?:"?"}"){ObserverCore.evaluate(rolling,d)};save(record);n++};rolling=DrawArchive.merge(rolling,listOf(d))}
         return n
     }
     fun test(base:List<Draw>):String{
