@@ -39,7 +39,7 @@ class MainActivity:Activity(){
     private fun message(s:String){AlertDialog.Builder(this).setMessage(s).setPositiveButton("OK",null).show()}
     private fun modelPicker(title:String,callback:(String)->Unit){val names=Config.presets.map{"${it.model} · ${store.getConfig(it.model).windows.joinToString("+")}"}.toTypedArray();AlertDialog.Builder(this).setTitle(title).setItems(names){_,i->callback(Config.presets[i].model)}.show()}
     private fun modelLabel(c:Config)="${c.id()} · ${c.windows.joinToString("+")} · ${c.count} combinații · max. ${c.overlap} comune"
-    private fun home(){screen("NeuroProbability · V6.7","home");label("LABORATOR STATISTIC · TESTARE VIRTUALĂ",12,muted,true);val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label(store.status(),12,muted);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
+    private fun home(){screen("NeuroProbability · V6.8","home");label("LABORATOR STATISTIC · TESTARE VIRTUALĂ",12,muted,true);val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label(store.status(),12,muted);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
     private fun <T> task(title:String,work:()->T,done:(T)->Unit){if(busy)return;busy=true;screen(title,"busy");label("Calcul / actualizare în curs…",16,muted);worker.execute{try{val r=work();runOnUiThread{if(!isDestroyed){busy=false;try{done(r)}catch(e:Exception){home();message(e.message?:"Eroare")}}}}catch(e:Exception){runOnUiThread{if(!isDestroyed){busy=false;home();message(e.message?:"Eroare")}}}}}
     private fun generate(cs:List<Config>){
         if(busy)return
@@ -266,4 +266,57 @@ class MainActivity:Activity(){
     private fun save(name:String,mime:String,text:String){pendingExport=text.toByteArray(Charsets.UTF_8);startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type=mime;putExtra(Intent.EXTRA_TITLE,name)},102)}
     @Deprecated("Legacy document picker") override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(resultCode!=RESULT_OK)return;val uri=data?.data?:return;try{if(requestCode==102){val b=pendingExport?:error("Export indisponibil; reîncearcă");contentResolver.openOutputStream(uri,"w")?.use{it.write(b)}?:error("Fișier indisponibil");pendingExport=null;message("Export salvat");return};val text=contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("Fișier indisponibil");if(requestCode==101){val rows=DrawArchive.parse(text.lineSequence());require(rows.isNotEmpty());val r=store.merge(rows);home();message(r.message)}else if(requestCode==103){AlertDialog.Builder(this).setMessage("Combină backup-ul cu datele V6 existente?").setNegativeButton("Anulează",null).setPositiveButton("Restore"){_,_->try{val r=store.restore(text);SyncJob.schedule(this,false);home();message(r.message)}catch(e:Exception){message(e.message?:"Restore eșuat")}}.show()}}catch(e:Exception){message(e.message?:"Eroare fișier")}}
     @Deprecated("Legacy back navigation") override fun onBackPressed(){if(busy)return;if(page=="home")super.onBackPressed()else home()}
+    private fun observer(){
+        screen("Observer · baza de evaluare","observer");val rs=store.observerRecords()
+        label("Protocol fix OBS-01 · 50 extrageri anterioare · 4 modele × 13 configurații. Evaluare retrospectivă, fără schimbarea setărilor.",13,muted)
+        label("${rs.size} runde înregistrate · ${rs.count(ObserverLedger::complete)} complete",16,positive,true)
+        button("Analiză cumulativă · toate ferestrele"){observerCumulative(rs)}
+        button("Test Observer · izolat, rezultat fictiv"){task("Test Observer · fără salvare",{store.observerTest()}){s->screen("Rezultat test Observer","observerTest");label(s,14,positive);button("Înapoi la Observer"){observer()}}}
+        if(rs.isEmpty())label("Nicio rundă evaluată. La următoarea actualizare validă se va crea automat o înregistrare datată.",14,muted)
+        for(r in rs)button("${r.getString("round")} · ${if(ObserverLedger.complete(r))"52 evaluări" else "incomplet"}"){observerRound(r)}
+    }
+    private fun observerRound(r:JSONObject){
+        screen("Observer · ${r.getString("round")}","observerRound");button("Înapoi la baza Observer"){observer()}
+        label("Rezultat observat: ${r.getString("actual")}",17,positive,true)
+        label("Bază anterioară: ${r.getString("baseFirst")} – ${r.getString("baseLast")} · 50/50\n${r.getString("mode")} · salvat ${r.getString("recorded")}",13,muted)
+        if(r.has("error")){label("Evaluare indisponibilă: ${r.getString("error")}",14,hot);return}
+        for(m in ObserverLedger.models(r)){val w=ints(m.getJSONArray("windows")).joinToString("+");label("${m.getString("model")} [$w] · rezultat ${m.getString("structure")}",15,positive,true);button("Dovezi · $w"){observerModel(r,m)}}
+        for(f in store.forecasts().filter{it.getString("target")==r.getString("round")})button("Raport original salvat · ${f.getString("variant")}"){detail(f)}
+        label("Configurațiile Observer sunt standardizate (10 selecții, 2500 candidați, max. 3 comune). Rapoartele originale, inclusiv setările personalizate, rămân separate.",12,muted)
+    }
+    private fun observerModel(r:JSONObject,m:JSONObject){
+        val windows=ints(m.getJSONArray("windows")).joinToString("+");screen("Observer · ${m.getString("model")} [$windows]","observerModel");button("Înapoi la rundă"){observerRound(r)}
+        label("Runda ${r.getString("round")} · ${m.getString("structure")}",16,positive,true)
+        label("Caracteristici înainte de rezultat (analiza bazei anterioare)",13,muted)
+        for(s in ObserverLedger.texts(m.getJSONArray("observed")))label(s,13,when{ "(F)" in s->hot;"(C)" in s->warm;"(R)" in s->cold;else->fg})
+        button("Toate numerele · analiza de referință"){screen("Analiză anterioară · $windows","observerAnalysis");button("Înapoi la model"){observerModel(r,m)};for(s in ObserverLedger.texts(m.getJSONArray("analysis")))label(s,13,when{"(F)" in s->hot;"(C)" in s->warm;"(R)" in s->cold;else->fg})}
+        label("Toate cele 13 configurații (inclusiv zero potriviri eligibile)",14,muted,true)
+        for(t in ObserverLedger.trials(m)){val h=ints(t.getJSONArray("hits"));val c=ints(t.getJSONArray("control"));button("${ObserverDesign.description(t.getString("id"))} · ${if(t.getBoolean("complete"))"${h.sum()}/10 · control ${c.sum()}/10" else "incomplet"}"){observerTrial(r,m,t)}}
+    }
+    private fun observerTrial(r:JSONObject,m:JSONObject,t:JSONObject){
+        screen("Observer · configurație","observerTrial");button("Înapoi la model"){observerModel(r,m)}
+        label("${r.getString("round")} · ${m.getString("model")} · ${ObserverDesign.description(t.getString("id"))}",16,positive,true)
+        val w=t.getJSONArray("weights");for(i in ObserverDesign.terms.indices)label("${ObserverDesign.terms[i]} = ${w.getDouble(i)}",13,muted)
+        if(!t.getBoolean("complete")){label("Configurație incompletă · nu intră în comparația cumulativă",14,hot);return}
+        val h=ints(t.getJSONArray("hits"));val c=ints(t.getJSONArray("control"));val cats=ObserverLedger.texts(r.getJSONArray("categories"));label("Reușite observate ${h.sum()}/10 · control ${c.sum()}/10",16,positive,true)
+        for(i in cats.indices)label("${cats[i]}: ${h[i]} · control ${c[i]}",13,if(h[i]>0)positive else muted)
+        label("Selecții retrospective · * = potrivire exactă · F/C/R la baza anterioară",13,muted)
+        for(s in ObserverLedger.texts(t.getJSONArray("evidence")))label(s,13,fg)
+    }
+    private fun observerCumulative(rs:List<JSONObject>){
+        screen("Observer · comparație cumulativă","observerCumulative");button("Înapoi la Observer"){observer()}
+        val valid=rs.filter(ObserverLedger::complete);val n=valid.size*10
+        label("${valid.size} runde comune tuturor celor 52 de teste · $n selecții per configurație. ${rs.size-valid.size} runde incomplete excluse.",14,muted)
+        label("Rezultatele sunt retrospective; comparația nu dovedește un avantaj pentru extragerile viitoare.",13,hot)
+        if(n==0){label("Date insuficiente.");return}
+        val cats=ObserverLedger.texts(valid.first().getJSONArray("categories"));label("Referința · aceleași runde, toate ferestrele",15,positive,true)
+        for(p in Config.presets){val (h,c)=ObserverLedger.totals(valid,p.model,"REF");label("${p.model} [${p.windows.joinToString("+")}] · ${h.sum()}/$n · control ${c.sum()}/$n",14,positive);button("Configurații cumulative · ${p.model}"){observerCumulativeModel(valid,p.model,cats,n)}}
+    }
+    private fun observerCumulativeModel(rs:List<JSONObject>,model:String,cats:List<String>,n:Int){
+        screen("Observer · $model","observerCumulativeModel");button("Înapoi la comparație"){observerCumulative(rs)}
+        label("Structuri F/C/R ale rezultatelor observate (numere principale)",14,muted,true)
+        val shapes=rs.map{r->ObserverLedger.models(r).first{it.getString("model")==model}.getString("structure")}.groupingBy{it}.eachCount()
+        for((shape,count) in shapes.toSortedMap())label("$shape · $count/${rs.size} runde",13,fg)
+        for((id,_)in ObserverDesign.variants()){val (h,c)=ObserverLedger.totals(rs,model,id);val favorable=rs.count{r->val m=ObserverLedger.models(r).first{it.getString("model")==model};ints(ObserverLedger.trials(m).first{it.getString("id")==id}.getJSONArray("hits")).sum()>0};label(ObserverDesign.description(id),15,positive,true);label("${h.sum()}/$n · control ${c.sum()}/$n · runde cu potriviri eligibile $favorable/${rs.size}",13,fg);label(cats.indices.joinToString(" · "){"${cats[it]}=${h[it]} (control ${c[it]})"},12,muted)}
+    }
 }
