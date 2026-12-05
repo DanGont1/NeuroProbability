@@ -69,6 +69,7 @@ internal class ResearchStore(context:Context) {
     }
     private val observerDb=ObserverDatabase.get(app)
     val euro by lazy { EuroStore(app) }
+    val keno by lazy { KenoStore(app) }
     private fun logInternal():JSONObject {
         val l=if(logFile.baseFile.exists())JSONObject(read(logFile))else JSONObject().put("schema",1).put("forecasts",JSONArray())
         if(l.has(ObserverDatabase.LEGACY)) {
@@ -231,7 +232,7 @@ internal class ResearchStore(context:Context) {
         report.add(if(added.isNotEmpty()&&continuous&&!stale(test))"TEST REUȘIT · următoarea țintă ${DrawArchive.next(test.last().date)}" else "TEST NECONCLUDENT · sursa este încă întârziată, incompletă sau nu are date noi")
         return report.joinToString("\n")
     }
-    fun export():String=synchronized(lock){JSONObject().put("schema",1).put("activeCsv",DrawArchive.csv(archiveInternal())).put("ledger",logInternal().put(ObserverDatabase.LEGACY,observerDb.export("DE"))).put("configs",JSONArray(Config.presets.map{getConfig(it.model).json()})).put("activeModel",activeModel()).put("auto",auto()).put("szCap",szCap()).put("eurojackpot",euro.export()).toString(2)}
+    fun export():String=synchronized(lock){JSONObject().put("schema",1).put("activeCsv",DrawArchive.csv(archiveInternal())).put("ledger",logInternal().put(ObserverDatabase.LEGACY,observerDb.export("DE"))).put("configs",JSONArray(Config.presets.map{getConfig(it.model).json()})).put("activeModel",activeModel()).put("auto",auto()).put("szCap",szCap()).put("eurojackpot",euro.export()).put("keno",keno.export()).toString(2)}
     fun restore(text:String):SyncResult=synchronized(lock){
         val b=JSONObject(text);require(b.getInt("schema")==1);val rows=DrawArchive.parse(b.getString("activeCsv").lineSequence());require(rows.size==50);val merged=DrawArchive.merge(archiveInternal(),rows);val configs=objects(b.getJSONArray("configs")).map(::config);require(configs.map{it.model}.toSet()==Config.presets.map{it.model}.toSet());val incoming=objects(b.getJSONObject("ledger").getJSONArray("forecasts"));val l=logInternal();val map=objects(l.getJSONArray("forecasts")).associateBy{it.getString("id")}.toMutableMap()
         for(f in incoming){val c=config(f.getJSONObject("config"));val target=LocalDate.parse(f.getString("target"));require(f.getString("id")==hash("NP-RANK-05|$target|${c.json()}"));Instant.parse(f.getString("created"));f.put("retrospective",!isProspective(f));for(k in listOf("tickets","control")){val ts=tickets(f.getJSONArray(k));require(ts.size==c.count&&ts.distinct().size==ts.size&&ts.all{it.size==6&&it.distinct().size==6&&it.all{n->n in 1..49}})};require(objects(f.getJSONArray("numbers")).size==49);validateSz(f);val old=map[f.getString("id")];if(old==null)map[f.getString("id")]=f else {
@@ -241,6 +242,6 @@ internal class ResearchStore(context:Context) {
                 val r=old.optJSONObject("result");val other=f.optJSONObject("result");if(r!=null&&other!=null){require(ints(r.getJSONArray("balls")).sorted()==ints(other.getJSONArray("balls")).sorted());val a=szActual(r);val b=szActual(other);require(a==null||b==null||a==b);if(a==null&&b!=null)r.put("szActual",b)}
             }
             val saved=map.getValue(f.getString("id"));val r=saved.optJSONObject("result");if(r!=null){val actual=szActual(r);if(actual!=null)settleSz(saved,r,Draw(target,ints(r.getJSONArray("balls")),actual))else{r.remove("szHist");r.remove("szControlHist")}}}
-        l.put("forecasts",JSONArray(map.values.toList()));captureZones(l,archiveInternal(),rows,merged);restoreZones(l,b.getJSONObject("ledger").optJSONObject("drawZones"),merged);restoreSzZones(l,b.getJSONObject("ledger").optJSONObject("szZones"),merged);val n=settle(l,merged);observerDb.restore(b.getJSONObject("ledger"));b.optJSONObject("eurojackpot")?.let{euro.restore(it)};write(logFile,l.toString());write(csvFile,DrawArchive.csv(merged));configs.forEach(::setConfig);setActive(b.getString("activeModel").takeIf{it in Config.presets.map{p->p.model}}?:"NP-04");setAuto(b.optBoolean("auto",true));if(b.has("szCap"))setSzCap(b.getInt("szCap").coerceIn(1,100));SyncResult(0,n,"Backup combinat; ${map.size} rapoarte; CSV 50")
+        l.put("forecasts",JSONArray(map.values.toList()));captureZones(l,archiveInternal(),rows,merged);restoreZones(l,b.getJSONObject("ledger").optJSONObject("drawZones"),merged);restoreSzZones(l,b.getJSONObject("ledger").optJSONObject("szZones"),merged);val n=settle(l,merged);observerDb.restore(b.getJSONObject("ledger"));b.optJSONObject("eurojackpot")?.let{euro.restore(it)};b.optJSONObject("keno")?.let{keno.restore(it)};write(logFile,l.toString());write(csvFile,DrawArchive.csv(merged));configs.forEach(::setConfig);setActive(b.getString("activeModel").takeIf{it in Config.presets.map{p->p.model}}?:"NP-04");setAuto(b.optBoolean("auto",true));if(b.has("szCap"))setSzCap(b.getInt("szCap").coerceIn(1,100));SyncResult(0,n,"Backup combinat; ${map.size} rapoarte; CSV 50")
     }
 }
