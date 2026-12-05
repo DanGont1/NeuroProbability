@@ -9,7 +9,7 @@ fun main(args:Array<String>){
     var rolling=rows
     val reserved=listOf(EuroDraw(LocalDate.of(2026,12,1),listOf(18,23,25,37,39),listOf(2,10)),EuroDraw(LocalDate.of(2026,12,4),listOf(16,22,23,42,49),listOf(1,5)))
     check(runCatching{EuroCore.evaluate(rolling,reserved.last())}.isFailure)
-    for(expected in reserved){val target=EuroCore.next(rolling.last().date);val actual=EuroCore.parseArchive(archive,target);check(actual==expected);val result=EuroCore.evaluate(rolling,actual);check(result.sumOf{it.trials.size}==52);rolling=rolling.drop(1)+actual;EuroCore.validBase(rolling)}
+    for(expected in reserved){val target=EuroCore.next(rolling.last().date);val actual=EuroCore.parseArchive(archive,target);check(actual==expected);val plan=EuroCore.plan(rolling,target);check(plan.size==4&&plan.sumOf{it.trials.size}==52);check(plan==EuroCore.plan(rolling,target));val result=EuroCore.settle(plan,actual);check(result==EuroCore.evaluate(rolling,actual));for((m,settled) in plan.zip(result))for((t,u) in m.trials.zip(settled.trials))check(t.chosen.map{it.text()}==u.evidence.map{it.substringBefore(" · ")});check(result.sumOf{it.trials.size}==52);rolling=rolling.drop(1)+actual;EuroCore.validBase(rolling)}
     check(rolling.first().date==LocalDate.of(2026,6,16)&&rolling.last().date==LocalDate.of(2026,12,4));check(runCatching{EuroCore.parseArchive(archive,LocalDate.of(2026,12,8))}.isFailure)
     check(runCatching{EuroCore.parseArchive(archive+" Tuesday, 01/12/2026 1 2 3 4 5+1 2",LocalDate.of(2026,12,1))}.isFailure)
     println("PASS two historical rounds: 27 Nov -> 1 Dec -> 4 Dec; 50 rows each; 104 evaluations; missing and conflicting dates rejected")
