@@ -18,6 +18,7 @@ import kotlin.math.abs
 
 class MainActivity:Activity(){
     private lateinit var store:ResearchStore
+    private val balance by lazy { BalanceReader(store,BalanceQuotes(this)) }
     private lateinit var root:LinearLayout
     private val worker=Executors.newSingleThreadExecutor()
     private var busy=false
@@ -53,7 +54,7 @@ class MainActivity:Activity(){
         button("Pronosticuri active · vezi toate"){euroActive()}
         button("Frecvențe și ranguri F/C/R · 50"){euroAnalysis(rows,false)}
         button("Eurozahlen · frecvențe și ranguri · 12"){euroAnalysis(rows,true)}
-        label("REZULTATE ȘI STATISTICI",13,muted,true)
+        label("REZULTATE ȘI STATISTICI",13,muted,true);button("Bilanț financiar virtual · câștig / pierdere"){balanceHome("euro")}
         button("Rezultate / rapoarte datate · 4 modele"){euroReports(0)}
         button("Performanță · bare și procente"){task("Performanță EuroJackpot",{store.euro.totals()}){euroPerformance(it)}}
         button("Statistici comparative · 4 modele"){task("Comparație EuroJackpot",{store.euro.totals()}){euroComparison(it)}}
@@ -301,7 +302,7 @@ class MainActivity:Activity(){
         button("Pronostic virtual nou · model activ"){task("KENO · salvare plan",{store.keno.generatePlan()}){p->kenoPlan(p,model)}}
         button("Test virtual · toate cele 4 modele"){task("KENO · salvare plan",{store.keno.generatePlan()}){p->kenoPlan(p)}}
         button("Pronosticuri active · vezi toate"){kenoActive()};button("Frecvențe și ranguri F/C/R · 70"){kenoAnalysis(rows)}
-        label("REZULTATE ȘI STATISTICI",13,muted,true);button("Rezultate / rapoarte datate · 4 modele"){kenoHistory(0,false)};button("Performanță · bare și procente"){kenoStatsPicker(false,false)};button("Statistici comparative · 4 modele"){kenoStatsPicker(true,false)};button("Observer · ${store.keno.count()} runde · 52 configurații"){kenoHistory(0,true)}
+        label("REZULTATE ȘI STATISTICI",13,muted,true);button("Bilanț financiar virtual · câștig / pierdere"){balanceHome("keno")};button("Rezultate / rapoarte datate · 4 modele"){kenoHistory(0,false)};button("Performanță · bare și procente"){kenoStatsPicker(false,false)};button("Statistici comparative · 4 modele"){kenoStatsPicker(true,false)};button("Observer · ${store.keno.count()} runde · 52 configurații"){kenoHistory(0,true)}
         label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true);button("Bază CSV · 50 extrageri"){kenoCsv(rows)};button("Actualizare online · o singură rundă"){kenoSync()};button("Import CSV · extrageri lipsă"){pick(105)};button("Adaugă extragere manual"){kenoManual()}
         label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true);button("Setări algoritm · model activ"){kenoSettings()};button("Test motor și SQLite · izolat"){task("Test KENO",{store.keno.selfTest()}){r->screen("Rezultat test KENO","kenoTest");label(r,15,positive)}};button("Backup / Restore comun"){backup()}
         label("Testare virtuală. Un tip KENO este fixat pentru fiecare rundă; statisticile tipurilor rămân separate. Niciun avantaj predictiv demonstrat.",12,muted)
@@ -328,7 +329,7 @@ class MainActivity:Activity(){
     private fun kenoManual(){screen("KENO · extragere verificată","kenoManual");val date=field("Data AAAA-LL-ZZ",KenoCore.next(store.keno.archive().last().date).toString());val nums=field("20 numere separate prin spații","");button("Validează și salvează"){val d=KenoDraw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted());task("Evaluare KENO",{store.keno.merge(listOf(d))}){r->kenoActive();message(r)}}}
 
     private fun home(){
-        screen("NeuroProbability DE · V7.1","home")
+        screen("NeuroProbability DE · V7.2","home")
         label("ALEGE JOCUL",14,muted,true)
         button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
         button("EuroJackpot · 5/50 + 2/12"){euroHome()}
@@ -337,7 +338,43 @@ class MainActivity:Activity(){
         button("Backup / Restore comun"){backup()}
         label("Fiecare joc are propriul CSV, propriile statistici și propriul Observer. Testare virtuală.",13,muted)
     }
-    private fun lottoHome(){screen("LOTTO 6aus49","lottoHome");val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label("TESTARE ȘI ANALIZĂ",13,muted,true);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};label("REZULTATE ȘI STATISTICI",13,muted,true);button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true);button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Ultima actualizare · detalii"){screen("LOTTO · ultima actualizare","lottoSyncStatus");label(store.status(),14)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true);button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
+    private fun lottoHome(){screen("LOTTO 6aus49","lottoHome");val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label("TESTARE ȘI ANALIZĂ",13,muted,true);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};label("REZULTATE ȘI STATISTICI",13,muted,true);button("Bilanț financiar virtual · câștig / pierdere"){balanceHome("lotto")};button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true);button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Ultima actualizare · detalii"){screen("LOTTO · ultima actualizare","lottoSyncStatus");label(store.status(),14)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true);button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
+    private fun balanceTitle(game:String)=when(game){"lotto"->"LOTTO 6aus49";"euro"->"EuroJackpot";else->"KENO"}
+    private fun balanceHome(game:String,offset:Int=0){
+        screen("${balanceTitle(game)} · bilanț virtual",game+"Balance")
+        label("SIMULARE ISTORICĂ · fără bani reali",13,muted,true)
+        label("Miză de referință: ${BalanceCore.money(BalanceCore.stakes.getValue(game))} / combinație. Fără taxa de bilet și jocuri suplimentare.",14,muted)
+        val total=balance.count(game);label("$total date verificate",16,positive,true)
+        button("Total cumulat · câștig și pierdere"){task("Calcul totaluri istorice",{balance.cumulative(game)}){a->balanceCumulative(game,a)}}
+        for(date in balance.page(game,offset))button("${BalanceCore.dateLabel(date)} · bilanțul rundei"){balanceOpen(game,date,offset)}
+        if(total==0)label("Nu există rapoarte verificate încă.",14,muted)
+        if(offset>0)button("‹ Mai recente"){balanceHome(game,(offset-25).coerceAtLeast(0))}
+        if(offset+25<total)button("Mai vechi ›"){balanceHome(game,offset+25)}
+        label("La deschiderea unei date se citesc rezultatele existente. Pentru LOTTO și EuroJackpot, cotele istorice se descarcă atunci când nu sunt disponibile local. La KENO se folosește tipul salvat în rundă, nu tipul selectat astăzi.",12,muted)
+    }
+    private fun balanceOpen(game:String,date:String,offset:Int){task("Bilanț ${BalanceCore.dateLabel(date)}",{balance.round(game,date,true)}){r->balanceRound(r,offset)}}
+    private fun balanceAmounts(a:BalanceCore.Line){
+        label("Miză virtuală: ${BalanceCore.money(a.cost)}",16,fg,true)
+        if(a.complete){label("Încasări: ${BalanceCore.money(a.received)}",16,fg,true);val net=requireNotNull(a.net);label("${if(net<0)"PIERDERE" else if(net>0)"CÂȘTIG NET" else "EGAL"}: ${BalanceCore.money(net)}",19,if(net<0)hot else if(net>0)positive else muted,true)}
+        else{label("Încasări confirmate parțial: ${BalanceCore.money(a.received)}",15,muted);label("Bilanț nefinalizat · ${a.missing.entries.joinToString(" · "){"${it.key}: ${it.value}"}}",15,warm,true)}
+    }
+    private fun balanceRound(r:BalanceReader.Round,offset:Int){
+        screen("${r.title} · ${BalanceCore.dateLabel(r.date)}",r.game+"BalanceRound")
+        button("Înapoi la date"){balanceHome(r.game,offset)}
+        label("TOTAL · ${r.count} combinații virtuale",18,positive,true);balanceAmounts(r.total)
+        label(r.timing,12,muted);label("Sursa cotelor: ${r.source}",12,muted)
+        label("PE MODELE",13,muted,true)
+        for(i in r.models.indices){val m=r.models[i];val a=r.lines[i];label("${m.name} · ${m.count} combinații",16,positive,true);label(if(m.categories.isEmpty())"Fără categorie premiată" else m.categories.entries.joinToString(" · "){"${it.value} × ${it.key}"},13,muted);balanceAmounts(a)}
+        if(!r.total.complete&&r.game!="keno")button("Reîncearcă preluarea cotelor"){balanceOpen(r.game,r.date,offset)}
+        if(!r.total.complete&&r.game=="keno")label("Premiile maxime KENO 9 și 10 pot varia; este necesară cota publicată pentru data exactă.",13,warm)
+        label("Toate sumele sunt ipotetice, înainte de taxe. Combinațiile identice din modele diferite sunt numărate separat, ca participări distincte. Nu se includ celelalte configurații Observer sau controlul aleatoriu. Cotele publicate nu modelează schimbarea împărțirii unui premiu dacă s-ar fi adăugat noi câștigători.",12,muted)
+    }
+    private fun balanceCumulative(game:String,a:List<BalanceReader.Acc>){
+        screen("${balanceTitle(game)} · total cumulat",game+"BalanceTotal");button("Înapoi la date"){balanceHome(game)}
+        if(a.isEmpty())label("Nu există runde verificate.",14,muted)
+        for(x in a){label(x.title,18,positive,true);label("${x.rounds} runde cu bilanț complet · ${x.pending} nefinalizate",14,muted);if(x.rounds>0)balanceAmounts(BalanceCore.Line(x.cost,x.received,emptyMap())) else label("Nu există încă un bilanț complet.",14,muted);if(x.pending>0)label("Mize neincluse în total: ${BalanceCore.money(x.pendingCost)}. Deschide datele individuale pentru a descărca eventualele cote lipsă.",13,warm)}
+        label("Totalul include numai runde cu bilanț complet, pe baza rapoartelor deja salvate; nu reprezintă un avantaj predictiv. KENO este separat pe tipuri. Taxele de bilet nu sunt incluse.",12,muted)
+    }
     private fun <T> task(title:String,work:()->T,done:(T)->Unit){if(busy)return;busy=true;screen(title,"busy");label("Calcul / actualizare în curs…",16,muted);worker.execute{try{val r=work();runOnUiThread{if(!isDestroyed){busy=false;try{done(r)}catch(e:Exception){returnToSection();message(e.message?:"Eroare")}}}}catch(e:Exception){runOnUiThread{if(!isDestroyed){busy=false;returnToSection();message(e.message?:"Eroare")}}}}}
     private fun generate(cs:List<Config>){
         if(busy)return
