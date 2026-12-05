@@ -33,11 +33,31 @@ class MainActivity:Activity(){
     override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);store=ResearchStore(this);window.statusBarColor=bg;window.navigationBarColor=bg;try{store.archive();home();SyncJob.schedule(this,false)}catch(e:Exception){screen("Eroare de inițializare","home");label(e.message?:"Eroare")}}
     override fun onResume(){super.onResume();if(!::store.isInitialized||busy)return;if(page=="home")home() else if(page=="lottoHome")lottoHome() else if(page=="euroHome")euroHome() else if(page=="kenoHome")kenoHome() else if(page=="active")activeForecasts() else if(page=="results")results() else if(page=="detail")store.forecasts().firstOrNull{it.getString("id")==detailId}?.let{detail(it)}}
     override fun onDestroy(){worker.shutdownNow();super.onDestroy()}
-    private fun screen(title:String,p:String){page=p;section=when{p=="home"||p=="backup"->"home";p=="busy"->section;p.startsWith("euro")->"euro";p.startsWith("keno")->"keno";else->"lotto"};val sc=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true};root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),dp(28))};sc.addView(root);setContentView(sc);sc.setOnApplyWindowInsetsListener{v,i->v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i};sc.requestApplyInsets();label(title,25,fg,true);when(p){"home","busy"->Unit;"lottoHome","euroHome","kenoHome","backup"->button("‹ Meniu jocuri"){home()};else->button(when(section){"euro"->"‹ Meniu EuroJackpot";"keno"->"‹ Meniu KENO";else->"‹ Meniu LOTTO 6aus49"}){returnToSection()}}}
+    private fun screen(title:String,p:String){page=p;section=when{p=="home"||p=="backup"->"home";p=="busy"->section;p.startsWith("euro")->"euro";p.startsWith("keno")->"keno";else->"lotto"};val sc=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true};root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),dp(28))};sc.addView(root);setContentView(sc);sc.setOnApplyWindowInsetsListener{v,i->v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i};sc.requestApplyInsets();label(title,25,UiPalette.accent(section),true);when(p){"home","busy"->Unit;"lottoHome","euroHome","kenoHome","backup"->button("‹ Meniu jocuri"){home()};else->button(when(section){"euro"->"‹ Meniu EuroJackpot";"keno"->"‹ Meniu KENO";else->"‹ Meniu LOTTO 6aus49"}){returnToSection()}}}
     private fun returnToSection(){when(section){"euro"->euroHome();"keno"->kenoHome();"lotto"->lottoHome();else->home()}}
     private fun dp(i:Int)=(i*resources.displayMetrics.density+.5f).toInt()
     private fun label(s:String,size:Int=15,color:Int=fg,bold:Boolean=false):TextView=TextView(this).apply{text=s;textSize=size.toFloat();setTextColor(color);if(bold)setTypeface(null,Typeface.BOLD);setPadding(0,dp(6),0,dp(6));root.addView(this)}
-    private fun button(s:String,action:()->Unit){val b=Button(this).apply{text=s;isAllCaps=false;setTextColor(fg);backgroundTintList=ColorStateList.valueOf(Color.rgb(48,70,85));setPadding(dp(8),dp(5),dp(8),dp(5));setOnClickListener{if(!busy)try{action()}catch(e:Exception){message(e.message?:"Eroare")}}};root.addView(b,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})}
+    private fun button(s:String,action:()->Unit){
+        val style=UiPalette.button(s,section,page)
+        val b=Button(this).apply{
+            text=if(style==UiPalette.navigation&&s.startsWith("‹"))s else "${style.icon}  $s"
+            contentDescription=s
+            isAllCaps=false
+            setTextColor(fg)
+            textSize=if(style.game)17f else 14f
+            setTypeface(null,if(style.game||style==UiPalette.generation)Typeface.BOLD else Typeface.NORMAL)
+            gravity=Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight=dp(if(style.game)68 else 52)
+            backgroundTintList=null
+            val shape=android.graphics.drawable.GradientDrawable().apply{
+                cornerRadius=dp(12).toFloat();setColor(style.fill)
+            }
+            background=android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),shape,null)
+            setPadding(dp(16),dp(10),dp(14),dp(10))
+            setOnClickListener{if(!busy)try{action()}catch(e:Exception){message(e.message?:"Eroare")}}
+        }
+        root.addView(b,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(if(style.game)12 else 8)})
+    }
     private fun field(s:String,v:String):EditText{label(s,13,muted);return EditText(this).apply{setText(v);setTextColor(fg);setSingleLine(true);root.addView(this)}}
     private fun message(s:String){AlertDialog.Builder(this).setMessage(s).setPositiveButton("OK",null).show()}
     private fun modelPicker(title:String,callback:(String)->Unit){val names=Config.presets.map{"${it.model} · ${store.getConfig(it.model).windows.joinToString("+")}"}.toTypedArray();AlertDialog.Builder(this).setTitle(title).setItems(names){_,i->callback(Config.presets[i].model)}.show()}
@@ -329,7 +349,7 @@ class MainActivity:Activity(){
     private fun kenoManual(){screen("KENO · extragere verificată","kenoManual");val date=field("Data AAAA-LL-ZZ",KenoCore.next(store.keno.archive().last().date).toString());val nums=field("20 numere separate prin spații","");button("Validează și salvează"){val d=KenoDraw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted());task("Evaluare KENO",{store.keno.merge(listOf(d))}){r->kenoActive();message(r)}}}
 
     private fun home(){
-        screen("NeuroProbability DE · V7.2","home")
+        screen("NeuroProbability DE · V7.3","home")
         label("ALEGE JOCUL",14,muted,true)
         button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
         button("EuroJackpot · 5/50 + 2/12"){euroHome()}
@@ -657,5 +677,69 @@ class MainActivity:Activity(){
         label("Structuri F/C/R ale rezultatelor observate (numere principale)",14,muted,true)
         for((shape,count) in a.shapes.getValue(model).toSortedMap())label("$shape · $count/${a.complete} runde",13,fg)
         for((id,_)in ObserverDesign.variants()){val t=a.trials.getValue(model to id);label(ObserverDesign.description(id),15,positive,true);label("${t.hits.sum()}/$n · control ${t.control.sum()}/$n · runde cu potriviri eligibile ${t.favorable}/${a.complete}",13,fg);label(cats.indices.joinToString(" · "){"${cats[it]}=${t.hits[it]} (control ${t.control[it]})"},12,muted)}
+    }
+}
+
+// Presentation only. Semantic colors are shared across games; game identity is separate.
+internal object UiPalette {
+    data class Style(val key:String,val icon:String,val fill:Int,val game:Boolean=false)
+    private fun rgb(hex:Int)=hex or 0xff000000.toInt()
+    private fun style(key:String,icon:String,hex:Int,game:Boolean=false)=Style(key,icon,rgb(hex),game)
+    val lotto=style("lotto","●",0x704050,true)
+    val euro=style("euro","◆",0x51417D,true)
+    val keno=style("keno","▦",0x245E55,true)
+    val navigation=style("navigation","‹",0x35434F)
+    val generation=style("generation","▶",0x285786)
+    val active=style("active","▸",0x354D70)
+    val analysis=style("analysis","≋",0x275666)
+    val result=style("result","▤",0x3C4B74)
+    val stats=style("stats","▥",0x5C477B)
+    val observer=style("observer","◎",0x72511E)
+    val finance=style("finance","€",0x285D41)
+    val sync=style("sync","↻",0x1D5C6B)
+    val data=style("data","▦",0x405367)
+    val import=style("import","↑",0x3E5969)
+    val export=style("export","↓",0x43556A)
+    val settings=style("settings","⚙",0x53495F)
+    val safety=style("safety","◇",0x48515E)
+    val check=style("check","✓",0x3D5A49)
+    val destructive=style("destructive","!",0x813E45)
+    val neutral=style("neutral","›",0x3A4858)
+    val all=listOf(lotto,euro,keno,navigation,generation,active,analysis,result,stats,observer,finance,sync,data,import,export,settings,safety,check,destructive,neutral)
+    private fun normalize(s:String)=java.text.Normalizer.normalize(s.lowercase(java.util.Locale.ROOT),java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"),"")
+    fun accent(section:String)=rgb(when(section){"lotto"->0xF2A5B6;"euro"->0xC8B6FA;"keno"->0x91DECB;else->0xE8EFF4})
+    fun button(text:String,section:String,page:String):Style {
+        val s=normalize(text).trim()
+        fun starts(vararg a:String)=a.any{s.startsWith(it)}
+        fun has(vararg a:String)=a.any{s.contains(it)}
+        if(page=="home") when(s){
+            "lotto 6aus49 · 6/49 + sz"->return lotto
+            "eurojackpot · 5/50 + 2/12"->return euro
+            "keno · 20/70 · tipuri 2–10"->return keno
+        }
+        return when {
+            starts("‹","inapoi","pagina precedenta","pagina urmatoare","mai vechi","runde mai vechi","mai recente") -> navigation
+            starts("resetare","reseteaza","restabileste","sterge") -> destructive
+            has("bilant","castig si pierdere","castig / pierdere","preluarea cotelor") -> finance
+            starts("export") -> export
+            starts("import","adauga extragere","adaugare manuala") -> import
+            starts("backup","restore","restaurare backup") -> safety
+            starts("test virtual","pronostic virtual nou","genereaza") -> generation
+            starts("test motor","test stocare","test observer","test sincronizare","valideaza","verifica si salveaza") -> check
+            starts("actualizare","actualizeaza","ultima actualizare") -> sync
+            starts("pronosticuri active","pronosticuri salvate","toate cele 4 modele") -> active
+            has("observer","52 configuratii") || starts("dovezi","configuratii cumulative") -> observer
+            starts("performanta","statistici","analiza cumulativa","compara","categorii") -> stats
+            starts("frecvente","superzahl","eurozahlen","analiza celor","toate numerele","toate cele 70") -> analysis
+            starts("rezultate","raport") || has("rapoarte ref") -> result
+            starts("baza csv") -> data
+            starts("setari","alege","selecteaza","schimba","salveaza","model de referinta","keno ") -> settings
+            Regex("^(np|ej|kn)-0[1-4]\\b").containsMatchIn(s) -> if(page.contains("settings",true)||page.contains("protocol",true))settings else analysis
+            Regex("^\\d{4}-\\d{2}-\\d{2}").containsMatchIn(s) -> if(page.contains("observer",true))observer else result
+            page.contains("observer",true) -> observer
+            page.contains("balance",true) -> finance
+            page.contains("settings",true)||page.contains("protocol",true) -> settings
+            else -> neutral
+        }
     }
 }
