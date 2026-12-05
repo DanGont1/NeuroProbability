@@ -13,6 +13,8 @@ internal data class EuroInfo(val n:Int,val rank:Double,val zone:Int,val freq:Lis
 internal data class EuroPair(val main:List<Int>,val extra:List<Int>){fun text()="${main.joinToString(" ")} + ${extra.joinToString(" ")}"}
 internal data class EuroTrial(val id:String,val weights:List<Double>,val hits:List<Int>,val control:List<Int>,val evidence:List<String>,val controls:List<String>)
 internal data class EuroModel(val id:String,val windows:List<Int>,val main:List<EuroInfo>,val extra:List<EuroInfo>,val trials:List<EuroTrial>)
+internal data class EuroPlannedTrial(val id:String,val weights:List<Double>,val chosen:List<EuroPair>,val control:List<EuroPair>)
+internal data class EuroPlannedModel(val id:String,val windows:List<Int>,val main:List<EuroInfo>,val extra:List<EuroInfo>,val trials:List<EuroPlannedTrial>)
 internal object EuroCore {
     const val VERSION="EJ-OBS-01"
     const val HEADER="date,n1,n2,n3,n4,n5,e1,e2"
@@ -43,13 +45,19 @@ internal object EuroCore {
     private fun select(pool:List<EuroPair>):List<EuroPair>{val out=mutableListOf<EuroPair>();for(x in pool){if(out.all{y->x.main.count{it in y.main}<=3})out.add(x);if(out.size==10)break};check(out.size==10);return out}
     fun category(p:EuroPair,d:EuroDraw)=p.main.count{it in d.main}*3+p.extra.count{it in d.extra}
     private fun tally(ps:List<EuroPair>,d:EuroDraw):List<Int>{val a=IntArray(18);for(p in ps)a[category(p,d)]++;return a.toList()}
-    fun evaluate(base:List<EuroDraw>,d:EuroDraw):List<EuroModel>{
-        validBase(base);require(next(base.last().date)==d.date){"Lipsește o rundă înainte de ${d.date}"}
-        val pool=pool(20261205L+d.date.toEpochDay()*811L);val control=select(pool)
+    // No result is supplied at generation time. The existing deterministic protocol is unchanged.
+    fun plan(base:List<EuroDraw>,target:LocalDate):List<EuroPlannedModel>{
+        validBase(base);require(next(base.last().date)==target){"Lipsește o rundă înainte de $target"}
+        val pool=pool(20261205L+target.toEpochDay()*811L);val control=select(pool)
         return windows.mapIndexed{i,ws->val main=analyze(base,ws,false);val extra=analyze(base,ws,true)
-            val trials=variants.map{(id,w)->val a=main.map{it.score(w)};val b=extra.map{it.score(w)};val chosen=select(pool.sortedByDescending{p->(p.main.sumOf{a[it-1]}/5+p.extra.sumOf{b[it-1]}/2)/2});val evidence:(EuroPair)->String={p->"${p.text()} · ${categories[category(p,d)]}"};EuroTrial(id,w,tally(chosen,d),tally(control,d),chosen.map(evidence),control.map(evidence))};EuroModel("EJ-0${i+1}",ws,main,extra,trials)
+            val trials=variants.map{(id,w)->val a=main.map{it.score(w)};val b=extra.map{it.score(w)};val chosen=select(pool.sortedByDescending{p->(p.main.sumOf{a[it-1]}/5+p.extra.sumOf{b[it-1]}/2)/2});EuroPlannedTrial(id,w,chosen,control)};EuroPlannedModel("EJ-0${i+1}",ws,main,extra,trials)
         }
     }
+    fun settle(plan:List<EuroPlannedModel>,d:EuroDraw):List<EuroModel> = plan.map{m->
+        val trials=m.trials.map{t->val evidence:(EuroPair)->String={p->"${p.text()} · ${categories[category(p,d)]}"};EuroTrial(t.id,t.weights,tally(t.chosen,d),tally(t.control,d),t.chosen.map(evidence),t.control.map(evidence))}
+        EuroModel(m.id,m.windows,m.main,m.extra,trials)
+    }
+    fun evaluate(base:List<EuroDraw>,d:EuroDraw):List<EuroModel> = settle(plan(base,d.date),d)
     // Exact dated row from the English yearly archive; reject missing or ambiguous rows.
     fun parseArchive(text:String,target:LocalDate):EuroDraw {
         val date=target.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu"))
