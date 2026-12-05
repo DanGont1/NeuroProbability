@@ -1,0 +1,10 @@
+package com.neuroprobability
+import java.io.File
+import java.time.LocalDate
+fun main(){
+ val base=KenoCore.parse(File("app/src/main/assets/keno_seed.csv").readText());KenoCore.validBase(base);check(base.first().date==LocalDate.of(2026,10,14)&&base.last().date==LocalDate.of(2026,12,2));var rows=base
+ val a=KenoCore.parse(File("tests/fixtures/KENO_test_1_2026-12-03.csv").readText()).single();val b=KenoCore.parse(File("tests/fixtures/KENO_test_2_2026-12-04.csv").readText()).single()
+ for(k in 2..10){val p=KenoCore.plan(base,a.date,k);check(p.size==4&&p.sumOf{it.trials.size}==52);check(p.all{it.info.size==70&&it.info.sumOf{v->v.f50}==1000});for(t in p.flatMap{it.trials})for(ts in listOf(t.chosen,t.control)){check(ts.size==10&&ts.distinct().size==10&&ts.all{it.size==k&&it==it.distinct().sorted()});check(ts.indices.all{i->(i+1 until ts.size).all{j->ts[i].intersect(ts[j].toSet()).size<=KenoCore.overlap(k)}});check(KenoCore.tally(ts,a,k).sum()==10)}}
+ for(d in listOf(a,b)){val p=KenoCore.plan(rows,d.date,10);check(p==KenoCore.plan(rows,d.date,10));check(p.sumOf{it.trials.size}==52);rows=rows.drop(1)+d;KenoCore.validBase(rows)}
+ val eligible=mapOf(2 to setOf(2),3 to setOf(2,3),4 to setOf(2,3,4),5 to setOf(3,4,5),6 to setOf(3,4,5,6),7 to setOf(4,5,6,7),8 to setOf(0,4,5,6,7,8),9 to setOf(0,5,6,7,8,9),10 to setOf(0,5,6,7,8,9,10));for(k in 2..10)check((0..k).filter{KenoCore.eligible(k,it)}.toSet()==eligible.getValue(k));check(KenoCore.eligible(8,0)&&KenoCore.eligible(9,0)&&KenoCore.eligible(10,0)&&!KenoCore.eligible(7,0));check(KenoCore.parseOfficial("Ergebnisse vom Freitag, den 04.12.2026 ${b.balls.joinToString(" ")} Gezogene Reihenfolge")==b);check(KenoCore.parseArchive("Donnerstag 3. Dezember ${a.balls.joinToString(" ")} Freitag 4. Dezember ${b.balls.joinToString(" ")}",a.date)==a);check(runCatching{KenoCore.plan(base,b.date,10)}.isFailure);check(runCatching{KenoDraw(a.date,List(20){1})}.isFailure);println("KENO smoke OK: 9 types, 52 variants each, 2 rounds, valid control, deterministic, CSV 50")
+}
