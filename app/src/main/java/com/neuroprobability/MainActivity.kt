@@ -358,7 +358,7 @@ class MainActivity:Activity(){
     private fun kenoManual(){screen("KENO · extragere verificată","kenoManual");val date=field("Data AAAA-LL-ZZ",KenoCore.next(store.keno.archive().last().date).toString());val nums=field("20 numere separate prin spații","");button("Validează și salvează"){val d=KenoDraw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted());task("Evaluare KENO",{cloudAfter{store.keno.merge(listOf(d))}}){r->kenoActive();message(r)}}}
 
     private fun home(){
-        screen("NeuroProbability DE · V7.5","home")
+        screen("NeuroProbability DE · V7.5.1","home")
         label("ALEGE JOCUL",14,muted,true)
         button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
         button("EuroJackpot · 5/50 + 2/12"){euroHome()}
@@ -371,7 +371,7 @@ class MainActivity:Activity(){
     }
     private fun <T> cloudAfter(work:()->T):T {
         val r=work()
-        cloud.automaticSave{store.export()}?.let{status->runOnUiThread{if(!isDestroyed)Toast.makeText(this,status,Toast.LENGTH_LONG).show()}}
+        cloud.automaticSave(store)?.let{status->runOnUiThread{if(!isDestroyed)Toast.makeText(this,status,Toast.LENGTH_LONG).show()}}
         return r
     }
     private fun <T> cloudTask(title:String,work:()->T,done:(T)->Unit){task(title,{try{work()}catch(e:Exception){val msg=cloud.errorText(e);cloud.status(msg);throw IllegalStateException(msg)}catch(_:OutOfMemoryError){throw IllegalStateException("Backup prea mare pentru memoria disponibilă")}},done)}
@@ -382,16 +382,17 @@ class MainActivity:Activity(){
         label("Ultima copie verificată: ${cloud.lastSuccess()}\n${cloud.status()}",14,muted)
         val names=listOf("observer-v1.db","eurojackpot-v1.db","keno-v1.db")
         for(n in names){val f=getDatabasePath(n);val size=listOf(f,java.io.File(f.path+"-wal"),java.io.File(f.path+"-shm"),java.io.File(f.path+"-journal")).sumOf{it.length()};label("$n · ${String.format(Locale.ROOT,"%.2f",size/1048576.0)} MiB",12,muted)}
+        button("Test backup local · fără modificări"){cloudTask("Test backup local",{cloud.selfTest()}){r->cloudHome();message(r)}}
         button("Configurează / schimbă tokenul"){cloudToken()}
         if(cloud.configured()){
-            button("Backup manual acum"){AlertDialog.Builder(this).setTitle("Salvare în GitHub privat").setMessage("Se exportă toate datele DE. După verificarea copiei noi, se păstrează ultimele 5 copii Cloud Backup. Pe un telefon nou, restaurează mai întâi o copie existentă.").setNegativeButton("Anulează",null).setPositiveButton("Salvează"){_,_->cloudTask("Cloud Backup · salvare",{cloud.upload(store.export())}){r->cloudHome();message(r)}}.show()}
+            button("Backup manual acum"){AlertDialog.Builder(this).setTitle("Salvare în GitHub privat").setMessage("Se transmit numai segmentele noi sau modificate. Se păstrează ultimele 5 indexuri de restaurare, plus arhivele istorice. Pe un telefon nou, restaurează întâi cea mai recentă copie.").setNegativeButton("Anulează",null).setPositiveButton("Salvează"){_,_->cloudTask("Cloud Backup · salvare",{cloud.uploadIncremental(store)}){r->cloudHome();message(r)}}.show()}
             button("Copii externe · restaurare"){cloudTask("Cloud Backup · listă",{cloud.list()}){a->cloudCopies(a)}}
             button("Backup automat · ${if(cloud.automatic()) "PORNIT" else "OPRIT"}"){
-                if(cloud.automatic()){cloud.setAutomatic(false);cloudHome()}else AlertDialog.Builder(this).setMessage("Activează după ce ai verificat o copie manuală și ai restaurat istoricul dacă acesta este un telefon nou. Backup după actualizări/importuri reușite, cu aplicația deschisă. Ultimele 5 copii sunt păstrate.").setNegativeButton("Anulează",null).setPositiveButton("Activează"){_,_->cloud.setAutomatic(true);cloudHome()}.show()
+                if(cloud.automatic()){cloud.setAutomatic(false);cloudHome()}else AlertDialog.Builder(this).setMessage("Activează după ce ai verificat o copie manuală și ai restaurat istoricul dacă acesta este un telefon nou. Backup după actualizări/importuri reușite, cu aplicația deschisă. Ultimele 5 indexuri sunt păstrate; segmentele istorice nu se șterg.").setNegativeButton("Anulează",null).setPositiveButton("Activează"){_,_->cloud.setAutomatic(true);cloudHome()}.show()
             }
             button("Deconectează tokenul local"){AlertDialog.Builder(this).setMessage("Șterge doar autorizația locală. Copiile din GitHub nu sunt șterse.").setNegativeButton("Anulează",null).setPositiveButton("Deconectează"){_,_->cloud.disconnect();cloudHome()}.show()}
         }
-        label("Backup comprimat, nu o copie brută a SQLite. Include istoricul Observer și planurile celor trei jocuri, toate tipurile KENO. Nu include tokenul sau cheia APK. Nu se salvează în GitHub dacă repository-ul nu este privat. Limite de protecție: 32 MiB comprimat / 96 MiB JSON. Exportul manual rămâne disponibil.",13,muted)
+        label("Backup incremental comprimat pe joc, tip KENO și lună. Include istoricul Observer și planurile celor trei jocuri, toate tipurile KENO. Nu include tokenul sau cheia APK. Nu se salvează în GitHub dacă repository-ul nu este privat. Limite per segment: 16 MiB comprimat / 24 MiB JSON; fără limita anterioară pentru întregul istoric. Exportul manual rămâne disponibil.",13,muted)
     }
     private fun cloudToken(){
         val input=EditText(this).apply{inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;setSingleLine(true);isSaveEnabled=false;importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO;hint="github_pat_…"}
@@ -400,7 +401,7 @@ class MainActivity:Activity(){
     private fun cloudCopies(a:List<CloudBackup.Copy>){
         screen("Cloud Backup · copii externe","cloud");button("Înapoi la Cloud Backup"){cloudHome()}
         if(a.isEmpty())label("Nu există încă nicio copie externă.",15,muted)
-        for(c in a){button("${c.created} · ${c.size/1024} KiB"){AlertDialog.Builder(this).setTitle("Restaurare backup") .setMessage("Combină copia din ${c.created} cu datele locale. Fă un export local înainte; restaurarea existentă nu este atomică între toate jocurile. Copia GitHub nu este modificată.").setNegativeButton("Anulează",null).setPositiveButton("Restaurează"){_,_->cloudTask("Cloud Backup · restaurare",{val text=cloud.restoreText(c);store.restore(text)}){r->cloudHome();message(r.message)}}.show()}}
+        for(c in a){button("${c.created} · ${if(c.incremental) "Incremental · index" else "V7.5 complet"} · ${c.size/1024} KiB"){AlertDialog.Builder(this).setTitle("Restaurare backup") .setMessage("Combină copia din ${c.created} cu datele locale. Toate segmentele sunt verificate înainte de import. Restaurarea nu este atomică între jocuri; dacă se întrerupe, reia aceeași copie. Copia GitHub nu este modificată.").setNegativeButton("Anulează",null).setPositiveButton("Restaurează"){_,_->cloudTask("Cloud Backup · restaurare",{cloud.restoreCopy(c,store)}){r->cloudHome();message(r)}}.show()}}
     }
     private fun audioSettings(){
         screen("Sunete și navigare","backup")

@@ -78,4 +78,23 @@ internal class EuroStore(context:Context):SQLiteOpenHelper(context.applicationCo
     // Recompute deterministic records from their historical snapshots before accepting an import.
     fun restore(b:JSONObject):String=synchronized(lock){require(b.getString("version")==EuroCore.VERSION);val incoming=EuroCore.parse(b.getString("csv"));EuroCore.validBase(incoming);require(incoming.all(::published));val accepted=objects(b.getJSONArray("rounds")).map{r->val rows=EuroCore.parse(r.getString("base"));val d=EuroCore.parse(r.getString("actual")).single();require(published(d));val expected=record(rows,d);require(expected.toString()==r.toString()){"Dovezi EuroJackpot incompatibile ${d.date}"};expected};val restoredModel=b.optString("activeModel",activeModel());require(restoredModel in (1..4).map{"EJ-0$it"});val plans=b.optJSONArray("plans")?.let(::objects)?:emptyList();val acceptedDates=accepted.map{it.getString("date")}.toSet();for(p in plans){val target=LocalDate.parse(p.getString("date"));val rows=EuroCore.parse(p.getJSONObject("data").getString("base"));validatedPlan(p,rows,target);require(target.toString() in acceptedDates||target==EuroCore.next(incoming.last().date)&&rows==incoming){"Plan fără rundă sau bază activă"};val r=accepted.find{it.getString("date")==target.toString()};if(r!=null)require(r.getString("base")==EuroCore.csv(rows))}
         val db=writableDatabase;db.beginTransaction();try{val old=base(db);val combined=(old+incoming).groupBy{it.date}.map{(_,v)->require(v.distinct().size==1){"Conflict CSV EuroJackpot"};v.first()}.sortedBy{it.date}.takeLast(50);EuroCore.validBase(combined);accepted.forEach{insert(db,it)};plans.forEach{p->val date=p.getString("date");if(find(db,date)!=null||date==EuroCore.next(combined.last().date).toString()&&p.getJSONObject("data").getString("base")==EuroCore.csv(combined))insertPlan(db,p)};setBase(db,combined);db.setTransactionSuccessful();setActiveModel(restoredModel);"EuroJackpot restaurat · ${accepted.size} runde"}finally{db.endTransaction()}}
+    private fun cloudMeta(db:SQLiteDatabase):JSONObject {
+        val pending=JSONArray();db.rawQuery("SELECT p.payload,p.digest FROM plans p LEFT JOIN rounds r ON p.date=r.date WHERE r.date IS NULL ORDER BY p.date",null).use{c->while(c.moveToNext())pending.put(unpack(c.getBlob(0),c.getString(1)))}
+        return JSONObject().put("version",EuroCore.VERSION).put("csv",EuroCore.csv(base(db))).put("rounds",JSONArray()).put("plans",pending).put("activeModel",activeModel())
+    }
+    fun cloudParts(emit:(CloudPart)->Unit)=synchronized(lock){
+        val db=readableDatabase;emit(CloudPart.json("euro-meta",cloudMeta(db)))
+        val rows=mutableListOf<Triple<String,String,String>>()
+        db.rawQuery("SELECT r.date,r.digest,COALESCE(p.digest,'') FROM rounds r LEFT JOIN plans p ON p.date=r.date ORDER BY r.date",null).use{c->while(c.moveToNext())rows.add(Triple(c.getString(0),c.getString(1),c.getString(2)))}
+        for((month,rs) in rows.groupBy{it.first.take(7)}.toSortedMap())emit(CloudPart("euro-$month",hash(rs.joinToString("|")),rs.map{it.first}){
+            val rounds=JSONArray();val plans=JSONArray();for((date,_,_) in rs){rounds.put(find(db,date)?:error("Rundă lipsă"));findPlan(db,date)?.let{plans.put(it)}};JSONObject().put("rounds",rounds).put("plans",plans)
+        })
+    }
+    fun cloudImport(key:String,data:JSONObject):Unit=synchronized(lock){
+        val db=readableDatabase
+        if(key=="euro-meta")restore(data) else {
+            val b=cloudMeta(db).put("rounds",data.getJSONArray("rounds")).put("plans",data.getJSONArray("plans"));restore(b)
+        };Unit
+    }
+
 }

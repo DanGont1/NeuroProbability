@@ -140,4 +140,15 @@ internal class ObserverDatabase private constructor(context:Context):SQLiteOpenH
         }
         return transfer(writableDatabase,book,false)
     }
+    fun cloudParts(emit:(CloudPart)->Unit){
+        val db=readableDatabase
+        val rows=mutableListOf<Pair<String,String>>()
+        db.rawQuery("SELECT round,checksum FROM rounds WHERE game='DE' ORDER BY round",null).use{c->while(c.moveToNext())rows.add(c.getString(0) to c.getString(1))}
+        for((month,rs) in rows.groupBy{it.first.take(7)}.toSortedMap()){
+            emit(CloudPart("lotto-observer-$month",hash(rs.joinToString("|")),rs.map{it.first}){
+                val book=JSONObject();for((date,_) in rs)book.put("DE|$date",detail("DE",date));JSONObject().put("records",book)
+            })
+        }
+    }
+
 }

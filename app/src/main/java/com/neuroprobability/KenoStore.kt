@@ -132,4 +132,35 @@ internal class KenoStore(context:Context):SQLiteOpenHelper(context.applicationCo
         }finally{db.close()}
     }
     fun selfTest():String{val rows=seed();val k=10;val d=KenoDraw(KenoCore.next(rows.last().date),(1..20).toList());val ms=KenoCore.plan(rows,d.date,k);val p=JSONObject().put("date",d.date.toString()).put("created",Instant.now().toString()).put("kind",k).put("data",planData(rows,d.date,k,ms));val r=record(p,d,ms);migrationSelfTest(rows,p,r,d);val db=SQLiteDatabase.create(null);try{schema(db);for(n in 2..10)setBase(db,rows,n);val ms5=KenoCore.plan(rows,d.date,5);val p5=JSONObject().put("date",d.date.toString()).put("created",p.getString("created")).put("kind",5).put("data",planData(rows,d.date,5,ms5));insert(db,"plans",p5);insert(db,"plans",p);insert(db,"plans",p);check(validatedPlan(find(db,"plans",d.date.toString(),10)!!,rows,d.date)==ms);insert(db,"rounds",r);insert(db,"rounds",r);check(find(db,"rounds",d.date.toString(),10)!!.toString()==r.toString());check(runCatching{insert(db,"rounds",JSONObject(r.toString()).put("actual","CONFLICT"))}.isFailure);check(objects(JSONArray(summary(r))).size==52);check(find(db,"plans",d.date.toString(),5)!!.toString()==p5.toString());setBase(db,rows.drop(1)+d,10);check(base(db,10).last()==d&&base(db,5)==rows);insert(db,"rounds",record(p5,d,ms5));check(find(db,"rounds",d.date.toString(),5)!!.getInt("kind")==5);db.beginTransaction();try{setBase(db,rows.drop(1)+d,5)}finally{db.endTransaction()};check(base(db,5)==rows);return "TEST KENO REUȘIT · migrare v1→v2 verificată · 9 baze independente · aceeași dată pentru tipurile 5 și 10 · bază temporară · 52 configurații · 520 selecții și 520 controale · CSV 50 · fără duplicate · conflict respins · dovezi identice · rollback verificat. Date reale nemodificate."}finally{db.close()}}
+    private fun cloudMeta(db:SQLiteDatabase):JSONObject {
+        val bases=JSONObject();val settings=JSONObject();val pending=JSONArray()
+        for(k in 2..10){bases.put(k.toString(),KenoCore.csv(base(db,k)));settings.put(k.toString(),prefs.getString("model-$k",prefs.getString("model","KN-04")))}
+        db.rawQuery("SELECT p.payload,p.digest FROM plans p LEFT JOIN rounds r ON p.kind=r.kind AND p.date=r.date WHERE r.date IS NULL ORDER BY p.kind,p.date",null).use{c->while(c.moveToNext())pending.put(unpack(c.getBlob(0),c.getString(1)))}
+        return JSONObject().put("version",KenoCore.VERSION).put("storageSchema",2).put("csv",KenoCore.csv(base(db))).put("bases",bases).put("kind",kind()).put("model",model()).put("modelsByKind",settings).put("plans",pending).put("rounds",JSONArray())
+    }
+    fun cloudParts(emit:(CloudPart)->Unit)=synchronized(lock){
+        val db=readableDatabase;emit(CloudPart.json("keno-meta",cloudMeta(db)))
+        for(k in 2..10){
+            val rows=mutableListOf<Triple<String,String,String>>()
+            db.rawQuery("SELECT r.date,r.digest,COALESCE(p.digest,'') FROM rounds r LEFT JOIN plans p ON p.kind=r.kind AND p.date=r.date WHERE r.kind=? ORDER BY r.date",arrayOf(k.toString())).use{c->while(c.moveToNext())rows.add(Triple(c.getString(0),c.getString(1),c.getString(2)))}
+            for((month,rs) in rows.groupBy{it.first.take(7)}.toSortedMap())emit(CloudPart("keno-$k-$month",hash(rs.joinToString("|")),rs.map{it.first}){
+                val rounds=JSONArray();val plans=JSONArray();for((date,_,_) in rs){rounds.put(find(db,"rounds",date,k)?:error("Rundă lipsă"));plans.put(find(db,"plans",date,k)?:error("Plan lipsă"))};JSONObject().put("rounds",rounds).put("plans",plans)
+            })
+        }
+    }
+    fun cloudImport(key:String,data:JSONObject):Unit=synchronized(lock){
+        val db=readableDatabase
+        if(key=="keno-meta"){
+            // Include any previously imported history that settles a local pending plan.
+            val rounds=data.getJSONArray("rounds");val plans=data.getJSONArray("plans")
+            for(k in 2..10){val date=KenoCore.next(base(db,k).last().date).toString();val p=find(db,"plans",date,k);val r=find(db,"rounds",date,k);val newer=KenoCore.parse(data.getJSONObject("bases").getString(k.toString())).last().date>base(db,k).last().date
+                if(p!=null&&r!=null&&newer){rounds.put(r);plans.put(p)}
+            }
+            restore(data)
+        }else {
+            // Preserve all current bases while importing historical, settled pairs.
+            val b=cloudMeta(db).put("rounds",data.getJSONArray("rounds")).put("plans",data.getJSONArray("plans"));restore(b)
+        };Unit
+    }
+
 }

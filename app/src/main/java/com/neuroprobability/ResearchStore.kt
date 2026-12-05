@@ -244,4 +244,27 @@ internal class ResearchStore(context:Context) {
             val saved=map.getValue(f.getString("id"));val r=saved.optJSONObject("result");if(r!=null){val actual=szActual(r);if(actual!=null)settleSz(saved,r,Draw(target,ints(r.getJSONArray("balls")),actual))else{r.remove("szHist");r.remove("szControlHist")}}}
         l.put("forecasts",JSONArray(map.values.toList()));captureZones(l,archiveInternal(),rows,merged);restoreZones(l,b.getJSONObject("ledger").optJSONObject("drawZones"),merged);restoreSzZones(l,b.getJSONObject("ledger").optJSONObject("szZones"),merged);val n=settle(l,merged);observerDb.restore(b.getJSONObject("ledger"));b.optJSONObject("eurojackpot")?.let{euro.restore(it)};b.optJSONObject("keno")?.let{keno.restore(it)};write(logFile,l.toString());write(csvFile,DrawArchive.csv(merged));configs.forEach(::setConfig);setActive(b.getString("activeModel").takeIf{it in Config.presets.map{p->p.model}}?:"NP-04");setAuto(b.optBoolean("auto",true));if(b.has("szCap"))setSzCap(b.getInt("szCap").coerceIn(1,100));SyncResult(0,n,"Backup combinat; ${map.size} rapoarte; CSV 50")
     }
+    private fun cloudLottoMeta():JSONObject {
+        val ledger=logInternal();ledger.remove("forecasts")
+        return JSONObject().put("schema",1).put("activeCsv",DrawArchive.csv(archiveInternal())).put("ledger",ledger.put("forecasts",JSONArray())).put("configs",JSONArray(Config.presets.map{getConfig(it.model).json()})).put("activeModel",activeModel()).put("auto",auto()).put("szCap",szCap())
+    }
+    fun cloudParts(emit:(CloudPart)->Unit)=synchronized(lock){
+        val meta=cloudLottoMeta();emit(CloudPart.json("lotto-meta",meta))
+        val fs=objects(logInternal().getJSONArray("forecasts"))
+        for((month,rs) in fs.groupBy{LocalDate.parse(it.getString("target")).toString().take(7)}.toSortedMap()){
+            val sorted=rs.sortedBy{it.getString("id")};emit(CloudPart.json("lotto-forecast-$month",JSONObject().put("forecasts",JSONArray(sorted)),sorted.map{it.getString("id")}))
+        }
+        observerDb.cloudParts(emit);euro.cloudParts(emit);keno.cloudParts(emit)
+    }
+    fun cloudImport(key:String,data:JSONObject):Unit=synchronized(lock){
+        when {
+            key=="lotto-meta" -> {restore(data.toString());Unit}
+            key.startsWith("lotto-forecast-") -> {val b=cloudLottoMeta();b.getJSONObject("ledger").put("forecasts",data.getJSONArray("forecasts"));restore(b.toString());Unit}
+            key.startsWith("lotto-observer-") -> {observerDb.migrate(data.getJSONObject("records"));Unit}
+            key.startsWith("euro-") -> euro.cloudImport(key,data)
+            key.startsWith("keno-") -> keno.cloudImport(key,data)
+            else -> error("Segment de backup necunoscut")
+        }
+    }
+
 }
