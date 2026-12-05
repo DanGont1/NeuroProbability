@@ -31,7 +31,7 @@ class MainActivity:Activity(){
     private var archiveCurrent=false
     private val bg=Color.rgb(17,24,32);private val panel=Color.rgb(31,43,53);private val fg=Color.rgb(232,239,244);private val muted=Color.rgb(165,183,196)
     private val hot=Color.rgb(248,167,92);private val warm=Color.rgb(241,218,122);private val cold=Color.rgb(125,194,249);private val positive=Color.rgb(122,217,162)
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);store=ResearchStore(this);window.statusBarColor=bg;window.navigationBarColor=bg;try{store.archive();home();SyncJob.schedule(this,false)}catch(e:Exception){screen("Eroare de inițializare","home");label(e.message?:"Eroare")}}
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);volumeControlStream=android.media.AudioManager.STREAM_MUSIC;store=ResearchStore(this);window.statusBarColor=bg;window.navigationBarColor=bg;try{store.archive();home();SyncJob.schedule(this,false)}catch(e:Exception){screen("Eroare de inițializare","home");label(e.message?:"Eroare")}}
     override fun onResume(){super.onResume();if(!::store.isInitialized||busy)return;if(page=="home")home() else if(page=="lottoHome")lottoHome() else if(page=="euroHome")euroHome() else if(page=="kenoHome")kenoHome() else if(page=="active")activeForecasts() else if(page=="results")results() else if(page=="detail")store.forecasts().firstOrNull{it.getString("id")==detailId}?.let{detail(it)}}
     override fun onDestroy(){worker.shutdownNow();uiAudio.close();super.onDestroy()}
     private fun screen(title:String,p:String){page=p;section=when{p=="home"||p=="backup"->"home";p=="busy"->section;p.startsWith("euro")->"euro";p.startsWith("keno")->"keno";else->"lotto"};val sc=ScrollView(this).apply{setBackgroundColor(bg);isFillViewport=true};root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(16),dp(18),dp(28))};sc.addView(root);setContentView(sc);sc.setOnApplyWindowInsetsListener{v,i->v.setPadding(i.systemWindowInsetLeft,i.systemWindowInsetTop,i.systemWindowInsetRight,i.systemWindowInsetBottom);i};sc.requestApplyInsets();label(title,25,UiPalette.accent(section),true);when(p){"home","busy"->Unit;"lottoHome","euroHome","kenoHome","backup"->button("‹ Meniu jocuri"){home()};else->button(when(section){"euro"->"‹ Meniu EuroJackpot";"keno"->"‹ Meniu KENO";else->"‹ Meniu LOTTO 6aus49"}){returnToSection()}}}
@@ -43,8 +43,8 @@ class MainActivity:Activity(){
         val b=Button(this).apply{
             text=if(style.game||style==UiPalette.navigation&&s.startsWith("‹"))s else "${style.icon}  $s"
             if(style.game){
-                val iconId=when(style.key){"lotto"->R.drawable.np_game_lotto;"euro"->R.drawable.np_game_euro;else->R.drawable.np_game_keno}
-                val left=requireNotNull(getDrawable(iconId)).apply{setBounds(0,0,dp(42),dp(42))}
+                val iconId=when(style.key){"lotto"->R.drawable.np_premium_lotto;"euro"->R.drawable.np_premium_euro;else->R.drawable.np_premium_keno}
+                val left=requireNotNull(getDrawable(iconId)).apply{setBounds(0,0,dp(46),dp(46))}
                 val right=requireNotNull(getDrawable(R.drawable.np_game_arrow)).apply{setBounds(0,0,dp(18),dp(18))}
                 setCompoundDrawablesRelative(left,null,right,null);compoundDrawablePadding=dp(12)
             }
@@ -62,7 +62,7 @@ class MainActivity:Activity(){
             background=android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),shape,null)
             setPadding(dp(16),dp(10),dp(14),dp(10))
             isSoundEffectsEnabled=false
-            setOnClickListener{if(!busy)try{uiAudio.play(style.key);action()}catch(e:Exception){message(e.message?:"Eroare")}}
+            setOnClickListener{if(!busy)try{if(!s.startsWith("Test sunet"))uiAudio.play(style.key);action()}catch(e:Exception){message(e.message?:"Eroare")}}
         }
         root.addView(b,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(if(style.game)12 else 8)})
     }
@@ -357,7 +357,7 @@ class MainActivity:Activity(){
     private fun kenoManual(){screen("KENO · extragere verificată","kenoManual");val date=field("Data AAAA-LL-ZZ",KenoCore.next(store.keno.archive().last().date).toString());val nums=field("20 numere separate prin spații","");button("Validează și salvează"){val d=KenoDraw(LocalDate.parse(date.text.toString().trim()),nums.text.toString().trim().split(Regex("[,;\\s]+")).map{it.toInt()}.sorted());task("Evaluare KENO",{store.keno.merge(listOf(d))}){r->kenoActive();message(r)}}}
 
     private fun home(){
-        screen("NeuroProbability DE · V7.4","home")
+        screen("NeuroProbability DE · V7.4.1","home")
         label("ALEGE JOCUL",14,muted,true)
         button("LOTTO 6aus49 · 6/49 + SZ"){lottoHome()}
         button("EuroJackpot · 5/50 + 2/12"){euroHome()}
@@ -369,8 +369,13 @@ class MainActivity:Activity(){
     }
     private fun audioSettings(){
         screen("Sunete și navigare","backup")
-        label("Sunete scurte pentru jocuri și funcții. Respectă modul silențios al telefonului.",14,muted)
+        label("Sunete multimedia scurte. Ridică volumul media cu butoanele telefonului. Modul silențios și vibrații opresc semnalele.",14,muted)
+        label(uiAudio.status(),14,positive,true)
         button(if(uiAudio.enabled())"Oprește sunetele" else "Pornește sunetele"){uiAudio.setEnabled(!uiAudio.enabled());audioSettings()}
+        button("Test sunet LOTTO"){message(uiAudio.play("lotto"))}
+        button("Test sunet EuroJackpot"){message(uiAudio.play("euro"))}
+        button("Test sunet KENO"){message(uiAudio.play("keno"))}
+        button("Verifică volumul multimedia"){audioSettings()}
         label("Sunetele sunt numai pentru navigare și comenzi, nu pentru rezultatele jocurilor.",13,muted)
     }
     private fun lottoHome(){screen("LOTTO 6aus49","lottoHome");val rows=store.archive();val next=DrawArchive.next(rows.last().date);val c=store.getConfig(store.activeModel());label("Bază activă: ${rows.size}/50 extrageri\n${rows.first().date} – ${rows.last().date}",17,positive,true);label("Următoarea țintă: $next\n${modelLabel(c)}",15);if(!java.time.Instant.now().isBefore(cutoff(next)))label("Runda lipsește din CSV. Poți genera acum; raportul va fi retrospectiv, nu prospectiv.",14,hot,true);label("TESTARE ȘI ANALIZĂ",13,muted,true);button("Pronostic virtual nou · model activ"){generate(listOf(c))};button("Test virtual · toate cele 4 modele"){generate(Config.presets.map{store.getConfig(it.model)})};button("Pronosticuri active · vezi toate"){activeForecasts()};button("Frecvențe și analiză 49 numere"){analysis()};button("Superzahl · frecvențe și clasament"){szAnalysis()};label("REZULTATE ȘI STATISTICI",13,muted,true);button("Bilanț financiar virtual · câștig / pierdere"){balanceHome("lotto")};button("Rezultate / rapoarte datate"){results()};button("Performanță · bare și procente"){performancePage()};button("Statistici comparative"){statistics()};button("Observer · Bază de evaluare"){observer()};label("BAZĂ DE DATE ȘI ACTUALIZARE",13,muted,true);button("Bază CSV · 50 extrageri"){archive()};button("Actualizare online acum"){sync(false)};button("Ultima actualizare · detalii"){screen("LOTTO · ultima actualizare","lottoSyncStatus");label(store.status(),14)};button("Adaugă extragere manual"){manual()};button("Test sincronizare · baza inițială"){task("Test sincronizare",{store.syncTest()}){r->screen("Test sincronizare","syncTest");label(r)}};label("CONFIGURAȚII ȘI VERIFICARE",13,muted,true);button("Setări algoritm"){settings()};button("Backup / Restore / Export"){backup()};label("Modele exploratorii. Niciun avantaj predictiv demonstrat; nu sunt recomandări de joc. Superzahl are modul separat; scorurile sunt experimentale, nu probabilități.",12,muted)}
